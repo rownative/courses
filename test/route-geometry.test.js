@@ -1,0 +1,333 @@
+// Route builder geometry (site/route-geometry.js): tracing on real OSM water crops and on
+// synthetic water, the realism refusals from courses #34, and parity with validate_course.py.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const G = require("../site/route-geometry.js");
+
+const ROOT = path.join(__dirname, "..");
+const FIXTURES = path.join(__dirname, "fixtures", "osm");
+const PYTHON = process.env.PYTHON || "python3";
+
+function loadFixture(name) {
+  return G.parseOverpass(JSON.parse(fs.readFileSync(path.join(FIXTURES, name), "utf8")));
+}
+
+/** Run scripts/validate_course.py on courses; returns its stdout+stderr and exit code. */
+function pythonValidate(courses) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "route-builder-"));
+  const files = courses.map((c, i) => {
+    const f = path.join(dir, `${i}.json`);
+    fs.writeFileSync(f, JSON.stringify(c));
+    return f;
+  });
+  const r = spawnSync(PYTHON, [path.join(ROOT, "scripts", "validate_course.py"), ...files], { encoding: "utf8" });
+  fs.rmSync(dir, { recursive: true, force: true });
+  return { code: r.status, out: (r.stdout || "") + (r.stderr || "") };
+}
+
+function assertLibraryClean(course) {
+  const js = G.validateCourse(course);
+  assert.equal(js.ok, true, js.error);
+  assert.deepEqual(js.warnings, []);
+  const py = pythonValidate([course]);
+  assert.equal(py.code, 0, py.out);
+  assert.doesNotMatch(py.out, /warning/, py.out);
+}
+
+/** AC5: distance_m within 1% of the traced path, path within 250 m of every gate. */
+function assertHonestDistance(course) {
+  const len = G.pathLengthM(course.path);
+  assert.ok(Math.abs(course.distance_m - len) <= len * 0.01, `distance_m ${course.distance_m} vs path ${len.toFixed(0)}`);
+  for (const p of course.polygons) {
+    const c = { lat: p.points.reduce((s, q) => s + q.lat, 0) / p.points.length, lon: p.points.reduce((s, q) => s + q.lon, 0) / p.points.length };
+    assert.ok(G.pathMinDistanceM(course.path, c.lat, c.lon) <= 250, `${p.name} is off the path`);
+  }
+}
+
+function build(features, points, marginM) {
+  const grid = G.createWaterGrid(features, G.bboxAround(points, marginM || 1500));
+  const snapped = points.map((p) => G.snapToWater(grid, p));
+  return { grid, snapped };
+}
+
+// ── Synthetic water ────────────────────────────────────────────────────────────
+// A straight east-flowing river at 52°N, `widthM` wide, from lon 0 to lon 0.06 (~4.1 km).
+const LAT0 = 52;
+const M_LAT = 1 / 111320;
+const M_LON = 1 / (111320 * Math.cos((LAT0 * Math.PI) / 180));
+const ll = (xM, yM) => ({ lat: LAT0 + yM * M_LAT, lon: xM * M_LON });
+
+function river(widthM, extra) {
+  const h = widthM / 2;
+  const ring = [ll(0, -h), ll(4100, -h), ll(4100, h), ll(0, h), ll(0, -h)];
+  const els = [
+    { type: "way", id: 1, tags: { natural: "water", water: "river", name: "Test River" }, geometry: ring },
+    { type: "way", id: 2, tags: { waterway: "river", name: "Test River" }, geometry: [ll(0, 0), ll(4100, 0)] },
+  ];
+  return G.parseOverpass({ elements: els.concat(extra || []) });
+}
+
+test("traces a straight river start to finish into a library-clean course", () => {
+  const f = river(60);
+  const a = ll(300, 0), b = ll(2300, 0);
+  const { grid, snapped } = build(f, [a, b]);
+  const t = G.tracePoints(grid, f, snapped.map((s) => s.point));
+  assert.equal(t.ok, true, t.error);
+  const { course } = G.buildCourse(grid, t.path, { id: "r-test1", name: "Straight", country: "GB" });
+  assert.ok(Math.abs(G.pathLengthM(course.path) - 2000) < 20);
+  assert.equal(course.polygons[0].name, "Start");
+  assert.equal(course.polygons[course.polygons.length - 1].name, "Finish");
+  for (const p of course.polygons) assert.equal(p.points.length, 4, "4 points, unclosed");
+  assertLibraryClean(course);
+  assertHonestDistance(course);
+  const chk = G.checkRoute(grid, f, course);
+  assert.deepEqual(chk.errors, []);
+});
+
+test("places a gate at least every 500 m", () => {
+  const f = river(60);
+  const { grid, snapped } = build(f, [ll(100, 0), ll(4000, 0)]);
+  const t = G.tracePoints(grid, f, snapped.map((s) => s.point));
+  const { course } = G.buildCourse(grid, t.path, { id: "r-gates", name: "Long", country: "GB" });
+  const cs = course.polygons.map((p) => ({ lat: p.points.reduce((s, q) => s + q.lat, 0) / 4, lon: p.points.reduce((s, q) => s + q.lon, 0) / 4 }));
+  for (let i = 1; i < cs.length; i++) assert.ok(G.haversineM(cs[i - 1].lat, cs[i - 1].lon, cs[i].lat, cs[i].lon) <= 505);
+});
+
+test("refuses a line that crosses a weir and names it", () => {
+  const weir = { type: "way", id: 3, tags: { waterway: "weir", name: "Mill Weir" }, geometry: [ll(1500, -40), ll(1500, 40)] };
+  const f = river(60, [weir]);
+  const { grid, snapped } = build(f, [ll(500, 0), ll(2500, 0)]);
+  const t = G.tracePoints(grid, f, snapped.map((s) => s.point));
+  assert.equal(t.ok, false);
+  assert.match(t.error, /weir "Mill Weir"/);
+  assert.match(t.error, /Test River/);
+});
+
+test("refuses water narrower than 8 m and says where", () => {
+  const f = river(60);
+  // Squeeze a 6 m gap at x = 2000 with two land islands... by mapping the river as two areas
+  // joined by a narrow channel.
+  const left = [ll(0, -30), ll(1990, -30), ll(1990, 30), ll(0, 30), ll(0, -30)];
+  const neck = [ll(1990, -3), ll(2010, -3), ll(2010, 3), ll(1990, 3), ll(1990, -3)];
+  const right = [ll(2010, -30), ll(4100, -30), ll(4100, 30), ll(2010, 30), ll(2010, -30)];
+  const narrow = G.parseOverpass({
+    elements: [left, neck, right].map((g, i) => ({ type: "way", id: 10 + i, tags: { natural: "water", name: "Narrow Water" }, geometry: g })),
+  });
+  void f;
+  const { grid, snapped } = build(narrow, [ll(1000, 0), ll(3000, 0)]);
+  const t = G.tracePoints(grid, narrow, snapped.map((s) => s.point));
+  assert.equal(t.ok, false);
+  assert.match(t.error, /only about \d+ m wide at Narrow Water/);
+});
+
+test("refuses start and finish on water that isn't connected", () => {
+  const ponds = G.parseOverpass({
+    elements: [
+      { type: "way", id: 1, tags: { natural: "water", name: "West Pond" }, geometry: [ll(0, -200), ll(800, -200), ll(800, 200), ll(0, 200), ll(0, -200)] },
+      { type: "way", id: 2, tags: { natural: "water", name: "East Pond" }, geometry: [ll(1200, -200), ll(2000, -200), ll(2000, 200), ll(1200, 200), ll(1200, -200)] },
+    ],
+  });
+  const { grid, snapped } = build(ponds, [ll(400, 0), ll(1600, 0)]);
+  const t = G.tracePoints(grid, ponds, snapped.map((s) => s.point));
+  assert.equal(t.ok, false);
+  assert.match(t.error, /cross land/);
+});
+
+test("refuses a start that isn't near rowable water", () => {
+  const f = river(60);
+  const { snapped } = build(f, [ll(1000, 400)]);
+  assert.equal(snapped[0], null);
+});
+
+test("length mode lands within ±1% (or 10 m) and follows the flow", () => {
+  const f = river(80);
+  const start = ll(1000, 0);
+  const grid = G.createWaterGrid(f, G.bboxAround([start], 3500));
+  for (const L of [500, 1000, 2500]) {
+    const down = G.traceLength(grid, f, start, L, "downstream");
+    assert.equal(down.ok, true, down.error);
+    const got = G.pathLengthM(down.path);
+    assert.ok(Math.abs(got - L) <= Math.max(10, L * 0.01), `${L}: ${got}`);
+    assert.ok(down.path[down.path.length - 1].lon > start.lon, "downstream is east here");
+  }
+  const up = G.traceLength(grid, f, start, 800, "upstream");
+  assert.equal(up.ok, true, up.error);
+  assert.ok(up.path[up.path.length - 1].lon < start.lon, "upstream is west here");
+});
+
+test("length mode says when the water ends first and offers the longest length", () => {
+  const f = river(80);
+  const start = ll(1000, 0);
+  const grid = G.createWaterGrid(f, G.bboxAround([start], 3500));
+  const r = G.traceLength(grid, f, start, 3000, "upstream");
+  assert.equal(r.ok, false);
+  assert.ok(r.maxLengthM > 800 && r.maxLengthM < 1000, String(r.maxLengthM));
+  assert.match(r.error, /water ends after about \d+ m/);
+});
+
+test("out-and-back keeps the length, rounds a stake and validates", () => {
+  const lake = G.parseOverpass({
+    elements: [{ type: "way", id: 1, tags: { natural: "water", water: "lake", name: "Test Lake" }, geometry: [ll(0, -300), ll(3000, -300), ll(3000, 300), ll(0, 300), ll(0, -300)] }],
+  });
+  const start = ll(300, 0);
+  const grid = G.createWaterGrid(lake, G.bboxAround([start], 3000));
+  const out = G.traceLength(grid, lake, start, 1060, "E");
+  assert.equal(out.ok, true, out.error);
+  const res = G.buildOutAndBack(grid, lake, out.path, 2000, { id: "r-oab", name: "OAB", country: "GB" });
+  assert.equal(res.ok, true, res.error);
+  const len = G.pathLengthM(res.course.path);
+  assert.ok(Math.abs(len - 2000) <= 20, String(len));
+  assert.ok(res.course.polygons.some((p) => p.name === "Turn"));
+  // The path ends where it started, and goes round the turn point at >= 10 m.
+  const first = res.course.path[0], last = res.course.path[res.course.path.length - 1];
+  assert.ok(G.haversineM(first.lat, first.lon, last.lat, last.lon) < 100);
+  const far = Math.max(...res.course.path.map((p) => G.haversineM(p.lat, p.lon, start.lat, start.lon)));
+  const turnDist = G.haversineM(res.turnPoint.lat, res.turnPoint.lon, start.lat, start.lon);
+  assert.ok(far >= turnDist + G.STAKE_RADIUS_M - 1);
+  assertLibraryClean(res.course);
+  assertHonestDistance(res.course);
+  assert.deepEqual(G.checkRoute(grid, lake, res.course, { skipNear: [{ point: res.turnPoint, radius: 30 }] }).errors, []);
+});
+
+test("warns on locks and restricted water, lists bridges", () => {
+  const extra = [
+    { type: "node", id: 20, lat: ll(1500, 0).lat, lon: ll(1500, 0).lon, tags: { waterway: "lock_gate", lock_name: "Test Lock" } },
+    { type: "way", id: 21, tags: { highway: "primary", bridge: "yes", name: "High Street Bridge" }, geometry: [ll(1000, -50), ll(1000, 50)] },
+    { type: "way", id: 22, tags: { leisure: "nature_reserve", name: "Reed Beds" }, geometry: [ll(1800, -100), ll(2100, -100), ll(2100, 100), ll(1800, 100), ll(1800, -100)] },
+  ];
+  const f = river(60, extra);
+  const { grid, snapped } = build(f, [ll(500, 0), ll(2500, 0)]);
+  const t = G.tracePoints(grid, f, snapped.map((s) => s.point));
+  assert.equal(t.ok, true, t.error);
+  const { course } = G.buildCourse(grid, t.path, { id: "r-warn", name: "Warn", country: "GB" });
+  const chk = G.checkRoute(grid, f, course);
+  assert.deepEqual(chk.errors, []);
+  assert.ok(chk.warnings.some((w) => /lock \(Test Lock\).*lock through/.test(w)), chk.warnings.join("|"));
+  assert.ok(chk.warnings.some((w) => /Reed Beds.*leisure=nature_reserve/.test(w)), chk.warnings.join("|"));
+  assert.deepEqual(chk.bridges, ["High Street Bridge"]);
+});
+
+test("refuses courses shorter than 100 m", () => {
+  const f = river(60);
+  const { grid, snapped } = build(f, [ll(1000, 0), ll(1060, 0)]);
+  const t = G.tracePoints(grid, f, snapped.map((s) => s.point));
+  const { course } = G.buildCourse(grid, t.path, { id: "r-short", name: "Short", country: "GB" });
+  const chk = G.checkRoute(grid, f, course);
+  assert.ok(chk.errors.some((e) => /minimum is 100 m/.test(e)));
+});
+
+// ── Real OpenStreetMap water (recorded crops, ODbL) ────────────────────────────
+test("river: Charles River start + finish and 2 km upstream", () => {
+  const f = loadFixture("charles-river.json");
+  const start = { lat: 42.3528, lon: -71.1078 };
+  const { grid, snapped } = build(f, [start, { lat: 42.3675, lon: -71.124 }], 2500);
+  const t = G.tracePoints(grid, f, snapped.map((s) => s.point));
+  assert.equal(t.ok, true, t.error);
+  const a = G.buildCourse(grid, t.path, { id: "r-charles", name: "Charles", country: "United States" }).course;
+  assertLibraryClean(a);
+  assertHonestDistance(a);
+  assert.deepEqual(G.checkRoute(grid, f, a).errors, []);
+
+  const len = G.traceLength(grid, f, snapped[0].point, 2000, "upstream");
+  assert.equal(len.ok, true, len.error);
+  assert.ok(Math.abs(G.pathLengthM(len.path) - 2000) <= 20);
+  const b = G.buildCourse(grid, len.path, { id: "r-charles2", name: "Charles 2k", country: "United States" }).course;
+  assertLibraryClean(b);
+  assertHonestDistance(b);
+});
+
+test("canal: Heerenveen canal start + finish, and a weir is refused", () => {
+  const f = loadFixture("heerenveen-canal.json");
+  const { grid, snapped } = build(f, [{ lat: 52.98, lon: 5.8874 }, { lat: 53.016, lon: 5.8584 }]);
+  const t = G.tracePoints(grid, f, snapped.map((s) => s.point));
+  assert.equal(t.ok, true, t.error);
+  const c = G.buildCourse(grid, t.path, { id: "r-canal", name: "Canal", country: "Netherlands" }).course;
+  assert.ok(G.pathLengthM(c.path) > 4000);
+  assertLibraryClean(c);
+  assertHonestDistance(c);
+
+  const w = build(f, [{ lat: 53.0405, lon: 5.87395 }, { lat: 53.0435, lon: 5.87348 }]);
+  const blocked = G.tracePoints(w.grid, f, w.snapped.map((s) => s.point));
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.error, /cross a weir at Binnenkanaal/);
+});
+
+test("lake: Lake Quinsigamond 2 km north and a 2 km out-and-back", () => {
+  const f = loadFixture("lake-quinsigamond.json");
+  const start = { lat: 42.262, lon: -71.752 };
+  const grid = G.createWaterGrid(f, G.bboxAround([start], 2500));
+  const s = G.snapToWater(grid, start).point;
+  const one = G.traceLength(grid, f, s, 2000, "N");
+  assert.equal(one.ok, true, one.error);
+  const c1 = G.buildCourse(grid, one.path, { id: "r-lake", name: "Lake", country: "United States" }).course;
+  assertLibraryClean(c1);
+  assertHonestDistance(c1);
+
+  const out = G.traceLength(grid, f, s, 1060, "N");
+  const oab = G.buildOutAndBack(grid, f, out.path, 2000, { id: "r-lake-oab", name: "Lake OAB", country: "United States" });
+  assert.equal(oab.ok, true, oab.error);
+  assertLibraryClean(oab.course);
+  assertHonestDistance(oab.course);
+  assert.equal(G.describePlace(f, s).startsWith("Lake Quinsigamond"), true);
+});
+
+test("locks on the Forth and Clyde Canal are one warning, not one per gate", () => {
+  const f = loadFixture("forth-clyde-locks.json");
+  const { grid, snapped } = build(f, [{ lat: 55.90382, lon: -4.35191 }, { lat: 55.90441, lon: -4.33885 }]);
+  const t = G.tracePoints(grid, f, snapped.map((s) => s.point));
+  assert.equal(t.ok, true, t.error);
+  const c = G.buildCourse(grid, t.path, { id: "r-locks", name: "Locks", country: "United Kingdom" }).course;
+  const chk = G.checkRoute(grid, f, c);
+  const lockWarnings = chk.warnings.filter((w) => /lock through/.test(w));
+  assert.equal(lockWarnings.length, 1);
+  assert.match(lockWarnings[0], /3 locks/);
+});
+
+// ── Validator parity and downloads ─────────────────────────────────────────────
+test("validateCourse agrees with validate_course.py on every library course", () => {
+  const dir = path.join(ROOT, "courses");
+  const files = fs.readdirSync(dir).filter((n) => /^[^.]+\.json$/.test(n) && n !== "index.json");
+  const r = spawnSync(PYTHON, [path.join(ROOT, "scripts", "validate_course.py"), ...files.map((n) => path.join(dir, n))], { encoding: "utf8" });
+  const out = (r.stdout || "") + (r.stderr || "");
+  for (const n of files) {
+    const data = JSON.parse(fs.readFileSync(path.join(dir, n), "utf8"));
+    const js = G.validateCourse(data);
+    const pyOk = out.split("\n").includes(`${path.join(dir, n)}: OK`);
+    assert.equal(js.ok, pyOk, `${n}: js=${js.ok} (${js.error}) py=${pyOk}`);
+    const pyWarnings = out.split("\n").filter((l) => l.startsWith(`${path.join(dir, n)}: warning:`)).length;
+    assert.equal(js.warnings.length, pyWarnings, `${n} warnings`);
+  }
+});
+
+test("KML has a Placemark per gate plus the Path; GPX has the path as a track", () => {
+  const f = river(60);
+  const { grid, snapped } = build(f, [ll(300, 0), ll(1800, 0)]);
+  const t = G.tracePoints(grid, f, snapped.map((s) => s.point));
+  const { course } = G.buildCourse(grid, t.path, { id: "r-dl", name: "Downloads & <things>", country: "GB", notes: "Note" });
+  const kml = G.courseToKml(course);
+  assert.equal((kml.match(/<Placemark>/g) || []).length, course.polygons.length + 1);
+  assert.match(kml, /<name>Path<\/name>/);
+  assert.match(kml, /Downloads &amp; &lt;things&gt;/);
+  const gpx = G.courseToGpx(course);
+  assert.equal((gpx.match(/<trkpt /g) || []).length, course.path.length);
+  assert.equal((gpx.match(/<wpt /g) || []).length, course.polygons.length);
+});
+
+test("assembles multipolygon rings from member ways", () => {
+  const a = [ll(0, 0), ll(100, 0), ll(100, 100)];
+  const b = [ll(0, 0), ll(0, 100), ll(100, 100)];
+  const rings = G.assembleRings([a, b]);
+  assert.equal(rings.length, 1);
+  assert.equal(rings[0].length, 5);
+});
+
+test("the Overpass query asks for water, barriers, locks, bridges and restrictions", () => {
+  const q = G.buildOverpassQuery({ south: 1, west: 2, north: 3, east: 4 });
+  for (const k of ['"natural"="water"', "dam|weir|waterfall|lock_gate", '"lock"="yes"', '"bridge"', "nature_reserve", '"boat"="no"', "out geom"]) {
+    assert.ok(q.includes(k), k);
+  }
+});
