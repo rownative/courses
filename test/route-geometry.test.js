@@ -124,6 +124,24 @@ test("refuses water narrower than 8 m and says where", () => {
   assert.match(t.error, /only about \d+ m wide at Narrow Water/);
 });
 
+test("measures the water across the line before calling it narrow (coarse grid)", () => {
+  // Live Forth & Clyde check: a ~15 m canal at 12° to the grid has only a cell or two with
+  // clearance >= 4 m on 3 m cells, so a line 3 m off the centre read as "narrower than 8 m".
+  const narrowErrors = (widthM, offsetM) => {
+    const a = (12 * Math.PI) / 180, h = widthM / 2, L = 1500;
+    const pt = (s, t) => ll(s * Math.cos(a) - t * Math.sin(a), s * Math.sin(a) + t * Math.cos(a));
+    const f = G.parseOverpass({ elements: [{ type: "way", id: 1, tags: { natural: "water", water: "canal", name: "Test Canal" }, geometry: [pt(0, -h), pt(L, -h), pt(L, h), pt(0, h), pt(0, -h)] }] });
+    const path = [];
+    for (let s = 100; s <= 1400; s += 50) path.push(pt(s, offsetM));
+    const grid = G.createWaterGrid(f, G.bboxAround(path, 1500));
+    const chk = G.checkRoute(grid, f, { path, polygons: [{ name: "Start", order: 0, points: [path[0], path[0], path[0]] }, { name: "Finish", order: 1, points: [path[26], path[26], path[26]] }] });
+    assert.ok(!chk.errors.some((e) => /leaves the water/.test(e)), chk.errors.join("; "));
+    return chk.errors.filter((e) => /narrower/.test(e));
+  };
+  assert.deepEqual(narrowErrors(15, 3), []);
+  assert.equal(narrowErrors(6, 1).length, 1);
+});
+
 test("refuses start and finish on water that isn't connected", () => {
   const ponds = G.parseOverpass({
     elements: [

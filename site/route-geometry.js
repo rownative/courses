@@ -1305,7 +1305,12 @@ out geom;`;
       if (skip.some((s) => distLL(s.point, p) <= s.radius)) continue;
       const cell = grid.cellOf(p);
       if (cell < 0 || !grid.water[cell]) { landAt = i; break; }
-      if (grid.clear[cell] < MIN_CLEARANCE_M && narrowAt < 0) narrowAt = i;
+      // The clearance grid is coarse (3 m cells or more), so a low cell value only flags a
+      // candidate: measure the water across the line before calling it narrow.
+      if (grid.clear[cell] < MIN_CLEARANCE_M && narrowAt < 0) {
+        const w = widthsAt(grid, dense, i);
+        if (w.left + w.right + grid.S / 2 < MIN_WATER_WIDTH_M) narrowAt = i;
+      }
     }
     if (landAt >= 0) {
       const p = dense[landAt];
