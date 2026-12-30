@@ -420,8 +420,9 @@
   function applyFilters() {
     const search = searchEl?.value || "";
     const country = countryFilter?.value || "";
-    const rangeVal = distanceRange?.value || "0-25";
-    const [minKm, maxKm] = rangeVal.split("-").map((s) => parseFloat(s) || 0);
+    const rangeVal = distanceRange?.value || "0-";
+    // An empty upper bound ("10-") means no limit.
+    const [minKm, maxKm = Infinity] = rangeVal.split("-").map((s) => (s === "" ? undefined : parseFloat(s)));
     const dMin = minKm * 1000;
     const dMax = maxKm * 1000;
     const showProvisional = filterProvisional?.checked !== false;
@@ -605,6 +606,7 @@
       <p><strong>Country:</strong> ${escapeHtml(meta.country || "—")}</p>
       <p><strong>Status:</strong> <span class="badge ${escapeHtml(meta.status)}">${escapeHtml(meta.status)}</span></p>
       ${meta.notes ? `<p class="notes">${escapeHtml(meta.notes)}</p>` : ""}
+      ${meta.status === "provisional" && full.comment ? `<p class="notes"><strong>Known issue:</strong> ${escapeHtml(full.comment)}</p>` : ""}
       <p>
         <a href="${kmlUrl}" download="${idHtml}.kml" class="btn">Download KML</a>
         ${likeButtonHtml}

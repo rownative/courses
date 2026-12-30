@@ -6,7 +6,8 @@
   "center_lon": -2.214855,
   "distance_m": 22,
   "notes": "\n\nStart and finish at Catterline Pier",
-  "status": "established",
+  "status": "provisional",
+  "comment": "This out-and-back course has only Start and Finish gates, 55 m apart: the turn point is missing, so times on it are not meaningful. To fix it, add the turn gate. Same gates as course 176.",
   "submitted_by": "migrated from Rowsandall",
   "polygons": [
     {
