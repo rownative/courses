@@ -726,3 +726,18 @@ test("the page offers out and back round a turn point", () => {
   const js = fs.readFileSync(path.join(ROOT, "site", "route-builder.js"), "utf8");
   assert.match(js, /Click the turn point/);
 });
+
+test("out and back by turn point: a turn point that would move more than a few metres is refused, not moved (#41)", () => {
+  // Wide Lake's north shore is at y = 200 m. A point 60 m inland used to be moved silently onto the water.
+  const inland = G.planCourse(wideLake(), { mode: "turn", start: ll(300, 0), turn: ll(1500, 260), vias: [] }, {});
+  assert.equal(inland.ok, false);
+  assert.match(inland.error, /turn point is \d+ m from rowable water/);
+  assert.match(inland.error, new RegExp(`within ${G.TURN_MAX_SNAP_M} m`));
+  // At the water's edge it moves a few metres at most and is accepted.
+  const edge = G.planCourse(wideLake(), { mode: "turn", start: ll(300, 0), turn: ll(1500, 202), vias: [] }, {});
+  assert.equal(edge.ok, true, edge.error);
+  assert.ok(G.distLL(edge.turnPoint, ll(1500, 202)) <= G.TURN_MAX_SNAP_M);
+  // Start, finish and via-points keep the wider limit.
+  const start = G.planCourse(wideLake(), { mode: "turn", start: ll(300, 260), turn: ll(1500, 0), vias: [] }, {});
+  assert.equal(start.ok, true, start.error);
+});

@@ -78,6 +78,7 @@ gates: when a winding line needs more, the gates that cost least distance are dr
 | Dam, weir, waterfall, culvert or tunnel in the way | Refused, naming it |
 | More than 300 gates needed | Refused |
 | Start or finish more than 150 m from rowable water | Refused |
+| Turn point more than 10 m from rowable water | Refused (a turn point marks a real buoy or landmark, so it isn't moved further) |
 | Lock on the line | Warning ("you'll have to lock through"), one per lock |
 | `boat=no`, `access=no`, nature reserve or military area | Warning with the tag |
 | Bridge | Listed, and added to the notes |
