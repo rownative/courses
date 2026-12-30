@@ -1366,6 +1366,11 @@ out geom;`;
     return q;
   }
 
+  /**
+   * An out-and-back along outPath: out on one lane, round a stake, back on the other. With
+   * totalM, the turn goes where the whole row is totalM long; with totalM null, at the end of
+   * outPath (a turn point the rower chose, such as a real buoy).
+   */
   function buildOutAndBack(grid, features, outPath, totalM, meta) {
     const dense = resample(outPath, 5);
     // Lane offsets from the centre line, either side, smoothed along the path.
@@ -1401,15 +1406,18 @@ out geom;`;
       return { out, arc, back, r, T, t, n, path };
     };
     const lengthOf = (endIdx) => pathLengthM(assemble(endIdx).path);
-    let lo = 1, hi = dense.length - 1;
-    if (lengthOf(hi) < totalM) {
-      return { ok: false, error: `There is only room for an out-and-back of about ${lengthLabelKm(lengthOf(hi))} here.` };
+    let endIdx = dense.length - 1;
+    if (totalM != null) {
+      if (lengthOf(endIdx) < totalM) {
+        return { ok: false, error: `There is only room for an out-and-back of about ${lengthLabelKm(lengthOf(endIdx))} here.` };
+      }
+      // Bisect for the first turn index whose whole row reaches totalM.
+      let lo = 1;
+      while (endIdx - lo > 1) {
+        const mid = (lo + endIdx) >> 1;
+        if (lengthOf(mid) < totalM) lo = mid; else endIdx = mid;
+      }
     }
-    while (hi - lo > 1) {
-      const mid = (lo + hi) >> 1;
-      if (lengthOf(mid) < totalM) lo = mid; else hi = mid;
-    }
-    const endIdx = hi;
     const A = assemble(endIdx);
     const warnings = [];
     const room = W[endIdx].left + W[endIdx].right;
@@ -1501,7 +1509,7 @@ out geom;`;
 
   /** How much water (m) to load around the points for these builder parameters. */
   function waterMarginM(params) {
-    if (params.mode === "finish") return 1500;
+    if (params.mode === "finish" || params.mode === "turn") return 1500;
     const reach = params.mode === "oab" ? params.lengthM / 2 : params.lengthM;
     return Math.min(MAX_WATER_MARGIN_M, reach * 0.75 + 1000);
   }
@@ -1510,6 +1518,7 @@ out geom;`;
   function planPoints(params) {
     const pts = [params.start].concat(params.vias || []);
     if (params.mode === "finish" && params.finish) pts.push(params.finish);
+    if (params.mode === "turn" && params.turn) pts.push(params.turn);
     return pts;
   }
 
@@ -1566,6 +1575,14 @@ out geom;`;
         const traced = traceThroughVias(grid, features, s0.point, viaPts, params.lengthM, params.direction);
         if (!traced.ok) throw new PlanError(traced.error);
         res = buildCourse(grid, traced.path, meta);
+      } else if (params.mode === "turn") {
+        // Out and back round a turn point the rower chose: trace out to it, turn there.
+        const turn = snapOrRefuse(grid, params.turn, "turn point").point;
+        const out = tracePoints(grid, features, [s0.point].concat(viaPts, [turn]));
+        if (!out.ok) throw new PlanError(out.error);
+        res = buildOutAndBack(grid, features, out.path, null, meta);
+        if (!res.ok) throw new PlanError(res.error);
+        checkOpts = { skipNear: [{ point: res.turnPoint, radius: STAKE_RADIUS_M * 3 }] };
       } else {
         res = traceOutAndBack(grid, features, s0.point, params.lengthM, params.direction, meta, viaPts);
         if (!res.ok) throw new PlanError(res.error);
@@ -1573,7 +1590,7 @@ out geom;`;
       }
       if (grid.S > MIN_CELL_M * 1.05) checkOpts.fineGrids = fineGridsAlong(features, res.course.path);
       const check = checkRoute(grid, features, res.course, checkOpts);
-      if (params.mode !== "finish" && Math.abs(check.lengthM - params.lengthM) > Math.max(10, params.lengthM * 0.01)) {
+      if ((params.mode === "length" || params.mode === "oab") && Math.abs(check.lengthM - params.lengthM) > Math.max(10, params.lengthM * 0.01)) {
         check.errors.push(`The traced length is ${Math.round(check.lengthM)} m, not the ${params.lengthM} m you asked for.`);
       }
       return {
@@ -1603,7 +1620,7 @@ out geom;`;
    */
   function courseName(where, mode, requestedM, tracedM) {
     const len = mode === "finish" || !requestedM ? lengthLabel(Math.round(tracedM)) : lengthLabel(requestedM);
-    return `${where ? where + " " : ""}${len}${mode === "oab" ? " out and back" : ""}`;
+    return `${where ? where + " " : ""}${len}${mode === "oab" || mode === "turn" ? " out and back" : ""}`;
   }
 
   // ── Realism checks on a finished line ──────────────────────────────────────────
@@ -1865,13 +1882,13 @@ ${trkpts.join("\n")}
     // limits
     MIN_COURSE_LENGTH_M, MAX_COURSE_LENGTH_M, MIN_WATER_WIDTH_M, MAX_SNAP_M, STAKE_RADIUS_M, MAX_GATES, COMPASS,
     // validator port
-    validateCourse, courseWarnings, polygonChainLengthM, haversineM, pathLengthM, pathMinDistanceM, polygonsOverlap,
+    validateCourse, courseWarnings, polygonChainLengthM, haversineM, distLL, pathLengthM, pathMinDistanceM, polygonsOverlap,
     // OSM + raster
     buildOverpassQuery, parseOverpass, assembleRings, createWaterGrid, snapToWater, flowDirectionAt, describePlace,
     // tracing
     tracePoints, traceLength, resample, cutAt,
     // course
-    buildCourse, buildOutAndBack, traceOutAndBack, checkRoute, courseName,
+    buildCourse, buildOutAndBack, traceOutAndBack, checkRoute, courseName, lengthLabel,
     // the whole builder step
     planCourse, planPoints, waterMarginM,
     // downloads

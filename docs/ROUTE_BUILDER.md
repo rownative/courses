@@ -46,6 +46,9 @@
 7. **Out and back** keeps to one side going out and the other coming back (the middle of each
    side's water, at most 50 m from the centre line and 5 m from the bank), rounds the turn
    point at 10–20 m, and finds the turn by bisection so the whole row is the requested length.
+   **Out and back round a turn point** turns at a point the rower clicks instead (a real buoy,
+   say): the line goes out through any via-points to it, rounds it, and comes back; its length
+   is whatever that makes.
 8. **Final check.** A long request traces on a coarse grid (9 m cells for 10 km), so the
    finished line is checked again on 3 m grids in 1.5 km pieces along it.
 

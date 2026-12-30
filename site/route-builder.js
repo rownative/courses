@@ -29,6 +29,7 @@
     editingId: null,
     mode: "finish",
     start: null, finish: null, vias: [],
+    turnAt: null, // the turn point clicked in "Out and back round a turn point" mode
     snapNote: "",
     features: null, grid: null, waterBbox: null,
     course: null, check: null, outWarnings: [],
@@ -87,12 +88,26 @@
     return Number(els.lengthPreset.value);
   }
 
+  /**
+   * What each mode asks for after the start: a second point (the finish, or a turn point to go
+   * round) or a length and direction.
+   */
+  const MODES = {
+    finish: { second: "finish", label: "finish", usesLength: false },
+    length: { second: null, usesLength: true },
+    oab: { second: null, usesLength: true },
+    turn: { second: "turnAt", label: "turn point", usesLength: false },
+  };
+  const modeInfo = () => MODES[state.mode] || MODES.finish;
+  const secondPoint = () => (modeInfo().second ? state[modeInfo().second] : null);
+
   function updateStepHint() {
     let t;
     if (!state.start) t = "Click the map on the water to place the start.";
     else if (state.viaMode) t = "Click the map to add a via-point. Drag any marker to move it.";
-    else if (state.mode === "finish" && !state.finish) t = "Click the finish.";
-    else if (state.mode === "finish") t = "Click again to move the finish, or drag the markers.";
+    else if (state.mode === "turn" && !state.turnAt) t = "Click the turn point (a buoy, say): the course goes round it and back.";
+    else if (modeInfo().second && !secondPoint()) t = "Click the finish.";
+    else if (modeInfo().second) t = `Click again to move the ${modeInfo().label}, or drag the markers.`;
     else t = "Change the length or direction, or drag the start.";
     els.step.textContent = t;
   }
@@ -166,9 +181,10 @@
       mode: state.mode,
       start: state.start,
       finish: state.mode === "finish" ? state.finish : null,
+      turn: state.mode === "turn" ? state.turnAt : null,
       vias: state.vias,
-      lengthM: state.mode === "finish" ? null : requestedLength(),
-      direction: state.mode === "finish" ? null : els.direction.value,
+      lengthM: modeInfo().usesLength ? requestedLength() : null,
+      direction: modeInfo().usesLength ? els.direction.value : null,
     };
   }
 
@@ -193,7 +209,7 @@
     drawMarkers();
     updateStepHint();
     updateSave();
-    if (!state.start || (state.mode === "finish" && !state.finish)) {
+    if (!state.start || (modeInfo().second && !secondPoint())) {
       els.review.classList.add("hidden");
       setStatus("");
       return;
@@ -266,6 +282,7 @@
     if (state.start) add(state.start, "start", "S", (p) => { state.start = p; });
     state.vias.forEach((v, i) => add(v, "via", "", (p) => { state.vias[i] = p; }).on("contextmenu", () => { state.vias.splice(i, 1); retrace(); }));
     if (state.mode === "finish" && state.finish) add(state.finish, "finish", "F", (p) => { state.finish = p; });
+    if (state.mode === "turn" && state.turnAt) add(state.turnAt, "turn", "T", (p) => { state.turnAt = p; });
   }
 
   function drawCourse() {
@@ -466,9 +483,10 @@
       const path = route.course.path || [];
       state.mode = p.mode || "finish";
       document.querySelector(`input[name="mode"][value="${state.mode}"]`).checked = true;
-      els.lengthControls.classList.toggle("hidden", state.mode === "finish");
+      els.lengthControls.classList.toggle("hidden", !modeInfo().usesLength);
       state.start = p.start || path[0] || null;
       state.finish = p.finish || path[path.length - 1] || null;
+      state.turnAt = p.turn || null;
       state.vias = p.vias || [];
       if (p.lengthM) {
         const opt = [...els.lengthPreset.options].find((o) => Number(o.value) === p.lengthM);
@@ -488,14 +506,14 @@
     const p = { lat: e.latlng.lat, lon: e.latlng.lng };
     if (!state.start) state.start = p;
     else if (state.viaMode) state.vias.push(p);
-    else if (state.mode === "finish") state.finish = p;
+    else if (modeInfo().second) state[modeInfo().second] = p;
     else state.start = p;
     retrace();
   });
 
   document.querySelectorAll('input[name="mode"]').forEach((r) => r.addEventListener("change", () => {
     state.mode = r.value;
-    els.lengthControls.classList.toggle("hidden", state.mode === "finish");
+    els.lengthControls.classList.toggle("hidden", !modeInfo().usesLength);
     retrace();
   }));
   els.lengthPreset.addEventListener("change", () => {

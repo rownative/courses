@@ -24,6 +24,7 @@
     state.editingId = null;
     state.start = null;
     state.finish = null;
+    state.turnAt = null;
     state.vias = [];
     state.course = null;
     state.check = null;

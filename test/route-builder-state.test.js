@@ -29,6 +29,7 @@ test("Clear starts a new course: the saved course's id is forgotten, so the next
   assert.equal(state.course, null);
   assert.equal(state.check, null);
   assert.equal(state.viaMode, false);
+  assert.equal(state.turnAt, null, "the chosen turn point goes too");
   // Notes and country don't carry over to the next course either.
   assert.deepEqual([form.name.value, form.notes.value, form.country.value], ["", "", ""]);
   // The loaded water and the sign-in stay.
