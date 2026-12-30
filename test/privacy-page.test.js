@@ -26,3 +26,8 @@ test("names the map tile providers, including Esri satellite and OpenSeaMap sea 
 test("names unpkg, which serves the map library", () => {
   assert.match(text, /Leaflet map library from unpkg\.com/);
 });
+
+test("says other sites can show public leaderboard data, without any sign-in crossing over (rownative/worker#9)", () => {
+  assert.match(text, /Other websites and apps can show public challenge data.*challenges, leaderboard results.*opted-in course paths.*in their visitors' browsers/);
+  assert.match(text, /no cookie or sign-in from rownative\.icu is shared with them/);
+});
