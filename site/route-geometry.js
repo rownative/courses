@@ -483,10 +483,14 @@ out geom;`;
     return out;
   }
 
-  /** "culvert" or "tunnel" for a waterway that runs underground or under cover, else null. */
+  /**
+   * "culvert" or "tunnel" for a waterway that runs underground, else null. covered=yes alone
+   * is left rowable: OSM uses it for a river under a wide bridge or deck, as on the Svratka
+   * where it enters the Brno reservoir.
+   */
   function undergroundKind(tags) {
     if (tags.tunnel === "culvert") return "culvert";
-    if ((tags.tunnel && tags.tunnel !== "no") || tags.covered === "yes") return "tunnel";
+    if (tags.tunnel && tags.tunnel !== "no") return "tunnel";
     return null;
   }
 

@@ -470,7 +470,7 @@ const coarseGrid = (features, points) => G.createWaterGrid(features, G.bboxAroun
 const refused = (plan) => !plan.ok || plan.check.errors.length > 0;
 
 test("a canal in a culvert or tunnel is refused, and the message says so", () => {
-  for (const tags of [{ tunnel: "culvert" }, { tunnel: "yes" }, { covered: "yes" }]) {
+  for (const tags of [{ tunnel: "culvert" }, { tunnel: "yes" }, { tunnel: "culvert", layer: "-1" }]) {
     const f = G.parseOverpass({
       elements: [
         { type: "way", id: 1, tags: { waterway: "canal", name: "Test Canal" }, geometry: [ll(0, 0), ll(1500, 0)] },
@@ -482,6 +482,19 @@ test("a canal in a culvert or tunnel is refused, and the message says so", () =>
     assert.ok(refused(plan), JSON.stringify(tags));
     assert.match(plan.error || plan.check.errors.join(" "), /culvert|tunnel/, JSON.stringify(tags));
   }
+});
+
+test("a river under a wide bridge (covered=yes, no tunnel) stays rowable", () => {
+  const f = G.parseOverpass({
+    elements: [
+      { type: "way", id: 1, tags: { waterway: "river", name: "Test River" }, geometry: [ll(0, 0), ll(1500, 0)] },
+      { type: "way", id: 2, tags: { waterway: "river", name: "Test River", covered: "yes" }, geometry: [ll(1500, 0), ll(1520, 0)] },
+      { type: "way", id: 3, tags: { waterway: "river", name: "Test River" }, geometry: [ll(1520, 0), ll(4100, 0)] },
+    ],
+  });
+  const plan = G.planCourse(f, { mode: "finish", start: ll(1000, 0), finish: ll(2500, 0), vias: [] }, { id: "r-cov", name: "Cov", country: "GB" });
+  assert.equal(plan.ok, true, plan.error);
+  assert.deepEqual(plan.check.errors, []);
 });
 
 test("where water is mapped as an area its banks decide, not the centreline's typical width", () => {
