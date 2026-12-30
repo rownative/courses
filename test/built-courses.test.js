@@ -96,3 +96,18 @@ test("the map page loads built courses when signed in and gives them their own f
 test("My courses links each course to its place on the map", () => {
   assert.match(read("my-routes.js"), /index\.html#course-\$\{encodeURIComponent\(route\.id\)\}/);
 });
+
+test("My times links a time to the course's place on the map, built courses included (#44)", () => {
+  const routes = [route({}), route({ id: "r-merged", libraryId: "301", course: { ...route({}).course, id: "r-merged" } })];
+  const library = new Set(["142", "301"]);
+  assert.equal(B.mapCourseIdFor("142", routes, library), "142", "a library course");
+  assert.equal(B.mapCourseIdFor("r-abc123", routes, library), "r-abc123", "the rower's own built course");
+  assert.equal(B.mapCourseIdFor("r-gone", routes, library), null, "deleted, or someone else's: not on this rower's map");
+  assert.equal(B.mapCourseIdFor("r-merged", routes, library), "301", "a submitted course that is now in the library shows as the library course");
+  const noCentre = [route({ course: { ...route({}).course, center_lat: null } })];
+  assert.equal(B.mapCourseIdFor("r-abc123", noCentre, library), null, "a course with no centre isn't on the map");
+  const page = read("my-times.html");
+  assert.match(page, /<script src="built-courses\.js"><\/script>/);
+  assert.match(page, /\/me\/routes/, "fetches the rower's built courses");
+  assert.match(page, /mapCourseIdFor\(/);
+});
