@@ -200,9 +200,10 @@ test("out-and-back keeps the length, rounds a stake and validates", () => {
   const len = G.pathLengthM(res.course.path);
   assert.ok(Math.abs(len - 2000) <= 20, String(len));
   assert.ok(res.course.polygons.some((p) => p.name === "Turn"));
-  // The path ends where it started, and goes round the turn point at >= 10 m.
+  // The path ends beside where it started (the lanes sit at most 50 m either side of the
+  // centre line), and goes round the turn point at >= 10 m.
   const first = res.course.path[0], last = res.course.path[res.course.path.length - 1];
-  assert.ok(G.haversineM(first.lat, first.lon, last.lat, last.lon) < 100);
+  assert.ok(G.haversineM(first.lat, first.lon, last.lat, last.lon) <= 101);
   const far = Math.max(...res.course.path.map((p) => G.haversineM(p.lat, p.lon, start.lat, start.lon)));
   const turnDist = G.haversineM(res.turnPoint.lat, res.turnPoint.lon, start.lat, start.lon);
   assert.ok(far >= turnDist + G.STAKE_RADIUS_M - 1);
@@ -348,4 +349,71 @@ test("the Overpass query asks for water, barriers, locks, bridges and restrictio
   for (const k of ['"natural"="water"', "dam|weir|waterfall|lock_gate", '"lock"="yes"', '"bridge"', "nature_reserve", '"boat"="no"', "out geom"]) {
     assert.ok(q.includes(k), k);
   }
+});
+
+// ── Review fixes: out and back (worker#11) ───────────────────────────────────────
+const BRNO_START = { lat: 49.2496457, lon: 16.4883719 }; // on the Svratka line, ~3.1 km of lake to the east end
+
+test("out-and-back: a 6 km fits on the Brno reservoir when 3.2 km of water runs downstream", () => {
+  const f = loadFixture("brno-reservoir.json");
+  const grid = G.createWaterGrid(f, G.bboxAround([BRNO_START], 4225));
+  const s = G.snapToWater(grid, BRNO_START).point;
+  const res = G.traceOutAndBack(grid, f, s, 6000, "downstream", { id: "r-brno", name: "Brno", country: "Czechia" });
+  assert.equal(res.ok, true, res.error);
+  const len = G.pathLengthM(res.course.path);
+  assert.ok(Math.abs(len - 6000) <= 60, String(len));
+  assertLibraryClean(res.course);
+  assertHonestDistance(res.course);
+});
+
+test("length mode returns the line when the water that way is long enough, however it bends", () => {
+  const f = loadFixture("brno-reservoir.json");
+  const grid = G.createWaterGrid(f, G.bboxAround([BRNO_START], 4225));
+  const s = G.snapToWater(grid, BRNO_START).point;
+  const r = G.traceLength(grid, f, s, 3060, "downstream");
+  assert.equal(r.ok, true, r.error);
+  assert.ok(Math.abs(G.pathLengthM(r.path) - 3060) <= 31);
+});
+
+test("out-and-back uses all the water there is: 6 km on a river with 3.05 km ahead", () => {
+  const f = river(80);
+  const start = ll(1050, 0);
+  const grid = G.createWaterGrid(f, G.bboxAround([start], 3500));
+  const res = G.traceOutAndBack(grid, f, start, 6000, "downstream", { id: "r-oab6", name: "OAB", country: "GB" });
+  assert.equal(res.ok, true, res.error);
+  assert.ok(Math.abs(G.pathLengthM(res.course.path) - 6000) <= 60);
+  const tooLong = G.traceOutAndBack(grid, f, start, 6400, "downstream", {});
+  assert.equal(tooLong.ok, false);
+  assert.match(tooLong.error, /only room for an out-and-back of about 6\.\d+ km/);
+});
+
+test("names a course after the length asked for: '6k out and back', not the leg length", () => {
+  assert.equal(G.courseName("Brněnská přehrada", "oab", 6000, 6012), "Brněnská přehrada 6k out and back");
+  assert.equal(G.courseName("", "oab", 1500, 1497), "1.5k out and back");
+  assert.equal(G.courseName("Charles River", "length", 2000, 2004), "Charles River 2k");
+  assert.equal(G.courseName("Charles River", "length", 750, 751), "Charles River 750 m");
+  assert.equal(G.courseName("Test River", "finish", null, 1234), "Test River 1.23 km");
+});
+
+test("out-and-back gates on a lake span from the centre line to the bank", () => {
+  const lake = G.parseOverpass({
+    elements: [{ type: "way", id: 1, tags: { natural: "water", water: "lake", name: "Wide Lake" }, geometry: [ll(0, -200), ll(3000, -200), ll(3000, 200), ll(0, 200), ll(0, -200)] }],
+  });
+  const start = ll(300, 0);
+  const grid = G.createWaterGrid(lake, G.bboxAround([start], 3000));
+  const res = G.traceOutAndBack(grid, lake, start, 2000, "E", { id: "r-wide", name: "Wide", country: "GB" });
+  assert.equal(res.ok, true, res.error);
+  // Every lane gate is at least 90 m across (the lake is 400 m wide), and they don't overlap.
+  // The turn gate lies along the course beyond the stake (it is crossed going across); the
+  // smaller gates on the stake turn are within 60 m of the turn point.
+  const turnX = res.turnPoint.lon / M_LON;
+  for (const p of res.course.polygons) {
+    const ys = p.points.map((q) => (q.lat - LAT0) / M_LAT);
+    const xs = p.points.map((q) => q.lon / M_LON);
+    const across = Math.max(...ys) - Math.min(...ys), along = Math.max(...xs) - Math.min(...xs);
+    if (p.name === "Turn") assert.ok(along >= 30, `Turn is ${along.toFixed(0)} m long`);
+    else if (Math.abs(xs.reduce((a, b) => a + b) / 4 - turnX) > 60) assert.ok(across >= 90, `${p.name} is ${across.toFixed(0)} m across`);
+  }
+  assertLibraryClean(res.course);
+  assertHonestDistance(res.course);
 });

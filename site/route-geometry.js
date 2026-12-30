@@ -44,6 +44,16 @@
   const MAX_SNAP_M = 150;
   const STAKE_RADIUS_M = 10;
   const STAKE_ROOM_M = 20;
+  /** The stake turn reaches at most this far past the turn point, however far apart the lanes. */
+  const STAKE_RADIUS_MAX_M = 20;
+  /** Out-and-back lanes sit at most this far either side of the centre line... */
+  const OAB_LANE_MAX_M = 50;
+  /** ...and their gates stop this short of it, so the two lanes' gates never touch. */
+  const LANE_GAP_M = 1;
+  /** Angles round the stake turn (0 = outbound lane, PI/2 = past the stake) that get a gate. */
+  const ARC_GATE_ANGLES = [Math.PI / 6, Math.PI / 3];
+  /** The outbound leg is traced this much longer than half the out-and-back. */
+  const OAB_LEG_MARGIN_M = 60;
   const GATE_MIN_HALF_M = 10;
   const GATE_MAX_HALF_M = 150;
   const GATE_DEPTH_M = 15;
@@ -1000,6 +1010,9 @@ out geom;`;
     if (bestFar < 0) return { ok: false, error: `No rowable water heads ${direction} from the start.`, maxLengthM: 0 };
     const path = smoothCells(grid, cellsToPath(grid, tree.parent, bestFar));
     path[0] = start;
+    // The candidate windows above start at 1.12 x lengthM of raster distance; water that ends
+    // between lengthM and that still holds the whole course.
+    if (pathLengthM(path) >= lengthM) return { ok: true, path: resample(cutAt(path, lengthM), PATH_STEP_M) };
     const maxLen = Math.floor(pathLengthM(path));
     return {
       ok: false,
@@ -1156,9 +1169,10 @@ out geom;`;
     // Lane offsets from the centre line, either side, smoothed along the path.
     const W = dense.map((_, i) => widthsAt(grid, dense, i));
     const laneOf = (side) => {
-      // Middle of that side's water, at most 15 m out (crews pass 20–30 m apart), and never
-      // within 5 m of the bank.
-      const raw = W.map((w) => Math.max(2, Math.min(15, w[side] / 2, w[side] - 5)));
+      // Middle of that side's water, at most OAB_LANE_MAX_M out, and never within 5 m of the
+      // bank. Each lane's gates span from the centre line to twice the lane offset, so wide
+      // water gets wide, forgiving gates (worker#11).
+      const raw = W.map((w) => Math.max(2, Math.min(OAB_LANE_MAX_M, w[side] / 2, w[side] - 5)));
       // Erode (window minimum) then average: smooth, and never further out than the bank allows.
       const win = 12;
       const lo = raw.map((_, i) => {
@@ -1190,7 +1204,7 @@ out geom;`;
       const t = W[endIdx].t, n = W[endIdx].n;
       // Round the stake: from the outbound lane, past the far side of the turn point at
       // r >= STAKE_RADIUS_M, to the return lane (the two lanes can sit at different offsets).
-      const r = Math.max(STAKE_RADIUS_M, Math.min(laneR[endIdx], laneL[endIdx]));
+      const r = Math.max(STAKE_RADIUS_M, Math.min(laneR[endIdx], laneL[endIdx], STAKE_RADIUS_MAX_M));
       const arc = [];
       for (let k = 0; k <= 12; k++) {
         const a = (Math.PI * k) / 12;
@@ -1205,7 +1219,7 @@ out geom;`;
     const lengthOf = (endIdx) => pathLengthM(assemble(endIdx).path);
     let lo = 1, hi = dense.length - 1;
     if (lengthOf(hi) < totalM) {
-      return { ok: false, error: `There is only room for an out-and-back of about ${Math.floor(lengthOf(hi))} m here.` };
+      return { ok: false, error: `There is only room for an out-and-back of about ${lengthLabelKm(lengthOf(hi))} here.` };
     }
     while (hi - lo > 1) {
       const mid = (lo + hi) >> 1;
@@ -1220,29 +1234,51 @@ out geom;`;
     // Gates: half-width gates on each lane at the same stations, never touching the centre line.
     // Lanes wander more than the centre line, so gates sit closer together than one-way.
     const { stations } = gateStations(dense, endIdx, GATE_CHORD_SLACK / 4, GATE_MAX_SPACING_M / 2);
-    const turnClear = A.r + GATE_DEPTH_M / 2 + 2;
+    // Lane gates stop short of the turn point by half a gate depth plus a margin: past it
+    // the stake turn has gates of its own.
+    const turnClear = GATE_DEPTH_M / 2 + 4;
     const st = stations.filter((s, k) => k === 0 || cum[endIdx] - cum[s] >= turnClear);
-    // One more pair as close to the stake as the turn gate allows.
+    // One more pair as close to the stake as that allows.
     let nearTurn = endIdx;
     while (nearTurn > 0 && cum[endIdx] - cum[nearTurn] < turnClear) nearTurn--;
     if (nearTurn > st[st.length - 1] && cum[nearTurn] - cum[st[st.length - 1]] >= GATE_MIN_SPACING_M) st.push(nearTurn);
-    const quads = [], outPolys = [], backPolys = [];
+
+    // The stake gate lies beyond the turn point, along the course, so every line round the
+    // stake crosses it. It goes in first: the other gates make way for it.
+    const apex = localFrame(A.T).toLL(A.t.x * A.r, A.t.y * A.r);
+    const turnQuad = gateQuad(apex, A.n, A.t, Math.max(4, A.r - 2), 8);
+    const quads = [turnQuad], outPolys = [], backPolys = [];
     for (const s of st) {
       const w = W[s];
       const tBack = { x: -w.t.x, y: -w.t.y }, nBack = { x: -w.n.x, y: -w.n.y };
-      const qo = fitGate(offset(s, laneR[s]), w.t, w.n, Math.max(2, laneR[s] - 1), quads);
+      const qo = fitGate(offset(s, laneR[s]), w.t, w.n, Math.max(2, laneR[s] - LANE_GAP_M), quads);
       if (qo) quads.push(qo);
-      const qb = fitGate(offset(s, -laneL[s]), tBack, nBack, Math.max(2, laneL[s] - 1), quads);
+      const qb = fitGate(offset(s, -laneL[s]), tBack, nBack, Math.max(2, laneL[s] - LANE_GAP_M), quads);
       if (qb) quads.push(qb);
       if (qo && qb) { outPolys.push(qo); backPolys.push(qb); }
       else { if (qo) quads.splice(quads.indexOf(qo), 1); if (qb) quads.splice(quads.indexOf(qb), 1); }
     }
-    // The stake gate sits beyond the turn point, across the arc.
-    const apex = localFrame(A.T).toLL(A.t.x * A.r, A.t.y * A.r);
-    const turnQuad = gateQuad(apex, A.n, A.t, Math.max(4, A.r - 1), 8);
+    // Gates on the stake turn either side of the stake gate, so the gate-to-gate distance
+    // follows the turn instead of cutting across it.
+    const arcGate = (a) => {
+      const lane = Math.cos(a) >= 0 ? laneR[endIdx] : laneL[endIdx];
+      const f = localFrame(A.T);
+      const across = Math.cos(a) * lane, along = Math.sin(a) * A.r;
+      const p = f.toLL(across * A.n.x + along * A.t.x, across * A.n.y + along * A.t.y);
+      const dx = -Math.sin(a) * lane * A.n.x + Math.cos(a) * A.r * A.t.x, dy = -Math.sin(a) * lane * A.n.y + Math.cos(a) * A.r * A.t.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const tg = { x: dx / len, y: dy / len };
+      const q = fitGate(p, tg, { x: tg.y, y: -tg.x }, Math.max(4, Math.min(lane, A.r) * 0.5), quads);
+      if (q) quads.push(q);
+      return q;
+    };
+    const arcOut = ARC_GATE_ANGLES.map((a) => arcGate(a)).filter(Boolean);
+    const arcBack = ARC_GATE_ANGLES.map((a) => arcGate(Math.PI - a)).filter(Boolean).reverse();
     const polygons = [];
     outPolys.forEach((q) => polygons.push({ points: q }));
-    if (!overlapsAny(turnQuad, quads)) polygons.push({ points: turnQuad, turn: true });
+    arcOut.forEach((q) => polygons.push({ points: q }));
+    polygons.push({ points: turnQuad, turn: true });
+    arcBack.forEach((q) => polygons.push({ points: q }));
     backPolys.slice().reverse().forEach((q) => polygons.push({ points: q }));
     polygons.forEach((p, i) => {
       p.order = i;
@@ -1252,6 +1288,38 @@ out geom;`;
     const fullPath = A.path;
     const course = finishCourse(meta || {}, polygons.map((p) => ({ name: p.name, order: p.order, points: p.points })), fullPath);
     return { ok: true, course, path: fullPath, warnings, turnPoint: A.T };
+  }
+
+  /**
+   * Out-and-back of totalM from start: trace the outbound leg heading `direction`, then lay
+   * the lanes and the stake turn on it. When the water ends before the leg the tracer asked
+   * for (half the length plus a margin), the longest line that way is still tried: the turn
+   * only needs about half the length (worker#11, Brno reservoir).
+   */
+  function traceOutAndBack(grid, features, start, totalM, direction, meta) {
+    const out = traceLength(grid, features, start, totalM / 2 + OAB_LEG_MARGIN_M, direction);
+    if (!out.ok && !(out.path && out.maxLengthM > 0)) return { ok: false, error: out.error };
+    return buildOutAndBack(grid, features, out.path, totalM, meta);
+  }
+
+  /** "6.12 km": one-decimal-or-better kilometres for messages, rounded down. */
+  function lengthLabelKm(m) {
+    return m >= 1000 ? `${(Math.floor(m / 10) / 100).toFixed(2)} km` : `${Math.floor(m)} m`;
+  }
+
+  /** "6k", "1.5k" for whole and half kilometres, else "750 m" / "1.23 km". */
+  function lengthLabel(m) {
+    if (m >= 1000 && m % 500 === 0) return `${m / 1000}k`;
+    return m >= 1000 ? `${(m / 1000).toFixed(m >= 10000 ? 1 : 2)} km` : `${Math.round(m)} m`;
+  }
+
+  /**
+   * Default course name: the place, then the length the rower asked for (or the traced length
+   * for start and finish), e.g. "Brněnská přehrada 6k out and back".
+   */
+  function courseName(where, mode, requestedM, tracedM) {
+    const len = mode === "finish" || !requestedM ? lengthLabel(Math.round(tracedM)) : lengthLabel(requestedM);
+    return `${where ? where + " " : ""}${len}${mode === "oab" ? " out and back" : ""}`;
   }
 
   // ── Realism checks on a finished line ──────────────────────────────────────────
@@ -1483,7 +1551,7 @@ ${trkpts.join("\n")}
     // tracing
     tracePoints, traceLength, resample, cutAt,
     // course
-    buildCourse, buildOutAndBack, checkRoute,
+    buildCourse, buildOutAndBack, traceOutAndBack, checkRoute, courseName,
     // downloads
     courseToKml, courseToGpx,
     bboxAround, bboxContains,

@@ -10,6 +10,7 @@ restrictions).
 | `heerenveen-canal.json` | Hearrenfeanster Kanaal, Friesland | Canals mapped as lines only; a weir on the Binnenkanaal |
 | `lake-quinsigamond.json` | Lake Quinsigamond, Worcester MA | Lake (multipolygon relation); out-and-back |
 | `forth-clyde-locks.json` | Forth and Clyde Canal, Clydebank | Lock chambers and lock gates |
+| `brno-reservoir.json` | Brněnská přehrada, Brno | A winding reservoir: a 6 km out-and-back where the water runs out just past half the length |
 
 Data © OpenStreetMap contributors, available under the
 [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/), the same licence as the
