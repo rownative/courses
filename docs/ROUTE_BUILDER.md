@@ -84,6 +84,19 @@ gates: when a winding line needs more, the gates that cost least distance are dr
 Save and the downloads are off while the table has any refusal. The Worker re-checks every
 saved course with the same rules before storing it.
 
+## Making a course public
+
+A built course has two sharing settings: **Only me**, and **Anyone with the link** (readable
+by its unlisted link, for a crew or another app). Neither puts it on the public map. The
+rower's own built courses show on the map and in search for them alone.
+
+To make a course public the rower chooses **Submit to the library** on My courses. The
+Worker opens a pull request on rownative/courses with the course JSON and KML, exactly like a
+KML upload, and locks the built course while the pull request is open. A maintainer reviews
+it; once merged it is an ordinary library course, on the map for everyone and usable for
+challenges. If the pull request is closed unmerged, the built course goes back to Only me and
+can be edited and submitted again. Challenges can't be set on a built course.
+
 ## Worker API
 
 | Endpoint | Method | Auth | Description |

@@ -102,7 +102,7 @@
       actions.push(el("a", { class: "btn btn-secondary", href: publicUrl(route.id, ext === "json" ? "" : `.${ext}`), download: `${route.id}.${ext}`, text: ext.toUpperCase() }));
     });
     if (route.visibility !== "submitted") {
-      const submit = el("button", { type: "button", class: "btn", text: "Submit to library" });
+      const submit = el("button", { type: "button", class: "btn", text: "Submit to the library" });
       submit.addEventListener("click", async () => {
         if (!window.confirm(`Submit "${c.name}" to the public course library? A pull request is opened for review.`)) return;
         submit.disabled = true;
