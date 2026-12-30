@@ -243,7 +243,7 @@
                 pts.push(pts[0]);
               }
               const layer = L.polygon(pts, polyStyle);
-              layer.bindTooltip(poly.name || "");
+              layer.bindTooltip(escapeHtml(poly.name || ""));
               layer.addTo(map);
               pts.forEach((p) => bounds.push(p));
             }
