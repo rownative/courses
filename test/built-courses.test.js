@@ -96,3 +96,10 @@ test("the map page loads built courses when signed in and gives them their own f
 test("My courses links each course to its place on the map", () => {
   assert.match(read("my-routes.js"), /index\.html#course-\$\{encodeURIComponent\(route\.id\)\}/);
 });
+
+test("Create challenge is offered on library courses only, since challenges refuse built ones (#45)", () => {
+  assert.equal(B.canCreateChallenge({ id: "142", status: "established" }, true), true);
+  assert.equal(B.canCreateChallenge(B.toMapEntry(route({})), true), false, "a built course");
+  assert.equal(B.canCreateChallenge({ id: "142", status: "established" }, false), false, "not an organiser");
+  assert.match(read("app.js"), /canCreateChallenge\(meta, isOrganizer\)/, "the map's course panel asks it");
+});

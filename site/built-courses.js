@@ -61,5 +61,10 @@
     return { json: `${apiBase}/routes/${p}`, kml: `${apiBase}/routes/${p}.kml`, edit: `create.html?id=${p}` };
   }
 
-  return { BUILT_STATUS, isBuilt, toMapEntry, withBuiltCourses, builtCourseUrls };
+  /** Challenges run on library courses only (the Worker refuses built ones), so only those offer Create challenge. */
+  function canCreateChallenge(meta, isOrganizer) {
+    return !!isOrganizer && !isBuilt(meta);
+  }
+
+  return { BUILT_STATUS, isBuilt, toMapEntry, withBuiltCourses, builtCourseUrls, canCreateChallenge };
 });
