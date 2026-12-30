@@ -54,6 +54,11 @@
   const SMOOTH_LOOKAHEAD_CELLS = 150;
   /** A start or finish further than this from rowable water is refused. */
   const MAX_SNAP_M = 150;
+  /**
+   * A turn point marks a real buoy or landmark, so it may move this far at most onto rowable
+   * water; further and it is refused rather than moved without the rower knowing (courses#41).
+   */
+  const TURN_MAX_SNAP_M = 10;
   const STAKE_RADIUS_M = 10;
   const STAKE_ROOM_M = 20;
   /** The stake turn reaches at most this far past the turn point, however far apart the lanes. */
@@ -1540,6 +1545,14 @@ out geom;`;
 
   class PlanError extends Error {}
 
+  function snapTurnOrRefuse(grid, p) {
+    const s = snapOrRefuse(grid, p, "turn point");
+    if (s.distM > TURN_MAX_SNAP_M) {
+      throw new PlanError(`The turn point is ${Math.round(s.distM)} m from rowable water. A turn point marks a real buoy or landmark, so it must be on the water or within ${TURN_MAX_SNAP_M} m of it: move it onto the water.`);
+    }
+    return s.point;
+  }
+
   function snapOrRefuse(grid, p, label) {
     const s = snapToWater(grid, p);
     if (!s) throw new PlanError(`The ${label} is not on rowable water: there is no water at least ${MIN_WATER_WIDTH_M} m wide within ${MAX_SNAP_M} m.`);
@@ -1577,7 +1590,7 @@ out geom;`;
         res = buildCourse(grid, traced.path, meta);
       } else if (params.mode === "turn") {
         // Out and back round a turn point the rower chose: trace out to it, turn there.
-        const turn = snapOrRefuse(grid, params.turn, "turn point").point;
+        const turn = snapTurnOrRefuse(grid, params.turn);
         const out = tracePoints(grid, features, [s0.point].concat(viaPts, [turn]));
         if (!out.ok) throw new PlanError(out.error);
         res = buildOutAndBack(grid, features, out.path, null, meta);
@@ -1880,7 +1893,7 @@ ${trkpts.join("\n")}
 
   return {
     // limits
-    MIN_COURSE_LENGTH_M, MAX_COURSE_LENGTH_M, MIN_WATER_WIDTH_M, MAX_SNAP_M, STAKE_RADIUS_M, MAX_GATES, COMPASS,
+    MIN_COURSE_LENGTH_M, MAX_COURSE_LENGTH_M, MIN_WATER_WIDTH_M, MAX_SNAP_M, TURN_MAX_SNAP_M, STAKE_RADIUS_M, MAX_GATES, COMPASS,
     // validator port
     validateCourse, courseWarnings, polygonChainLengthM, haversineM, distLL, pathLengthM, pathMinDistanceM, polygonsOverlap,
     // OSM + raster
