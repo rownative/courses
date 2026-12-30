@@ -263,7 +263,12 @@ aside#sidebar {
 
 .filter-row {
   display: flex;
-  gap: 1rem;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+}
+
+.filter-row label.hidden {
+  display: none;
 }
 
 .filter-row label {
@@ -319,6 +324,10 @@ aside#sidebar {
 
 .map-legend .legend-dot.provisional {
   background: #fa0;
+}
+
+.map-legend .legend-dot.built {
+  background: #85c;
 }
 
 #map .leaflet-control-layers-high-contrast {
@@ -473,6 +482,10 @@ main {
   font-family: ui-monospace, monospace;
 }
 
+#detail-content .course-id.built {
+  font-family: inherit;
+}
+
 #detail-content .course-id code {
   font-weight: 600;
 }
@@ -524,6 +537,11 @@ main {
 .badge.provisional {
   background: #ffc;
   color: #662;
+}
+
+.badge.built {
+  background: #ecf;
+  color: #528;
 }
 
 .notes {

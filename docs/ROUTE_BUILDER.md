@@ -12,6 +12,7 @@
 | `site/route-builder.js` | The page: map, controls, Overpass fetch, save. `RouteGeometry.planCourse` does all the planning; the page only gathers the clicks and shows the result. |
 | `site/route-builder-state.js` | The page's state rules, testable without a DOM: what Clear resets, the Save / Update label, the save request, when downloads are allowed. |
 | `site/my-routes.html` / `my-routes.js` | The rower's built courses: share, download, CrewNerd on or off, time a row, submit, delete. |
+| `site/built-courses.js` | The signed-in rower's own built courses on the map and in search (purple, with a **Built by me** filter). Nobody else's: a link course stays unlisted. |
 | `site/course-timing.js` | Course ids from a pasted link, and labels for timing a built course. |
 | `scripts/serve_dev.py` | Mocks the Worker's `/api/me/routes` and `/api/routes/{id}` for local work. |
 | `test/route-geometry.test.js` | Synthetic water plus recorded OSM crops in `test/fixtures/osm/`. |

@@ -94,6 +94,7 @@
     const timeBtn = el("button", { type: "button", class: "btn", text: "Calculate my time" });
     timeBtn.addEventListener("click", () => openTimeDialog(route.id, c.name));
     actions.push(timeBtn);
+    actions.push(el("a", { class: "btn btn-secondary", href: appendDev(`index.html#course-${encodeURIComponent(route.id)}`), text: "Map" }));
     if (route.visibility !== "submitted") {
       actions.push(el("a", { class: "btn btn-secondary", href: appendDev(`create.html?id=${encodeURIComponent(route.id)}`), text: "Edit" }));
     }

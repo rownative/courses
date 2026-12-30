@@ -92,3 +92,7 @@ test("the map page loads built courses when signed in and gives them their own f
   assert.match(app, /builtCourseUrls\(/, "detail and KML come from the Worker for built courses");
   assert.match(app, /credentials: "include"[^\n]*\)|fetch\(urls\.json, \{ credentials: "include" \}\)/);
 });
+
+test("My courses links each course to its place on the map", () => {
+  assert.match(read("my-routes.js"), /index\.html#course-\$\{encodeURIComponent\(route\.id\)\}/);
+});
