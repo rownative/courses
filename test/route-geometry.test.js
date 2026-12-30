@@ -603,6 +603,18 @@ test("wide water in start and length mode: the length is measured along the stra
   assert.ok(legs.length <= 3, `legs: ${legs.map((m) => m.toFixed(0)).join(", ")}`);
 });
 
+test("wide water in out-and-back mode: the length is measured along the straightened line", () => {
+  const { f, start } = curvedLake();
+  const plan = G.planCourse(f, { mode: "oab", start, vias: [], lengthM: 3000, direction: "E" }, { id: "r-curve-o", name: "Curve", country: "GB" });
+  assert.equal(plan.ok, true, plan.error);
+  assert.deepEqual(plan.check.errors, []);
+  assert.ok(Math.abs(G.pathLengthM(plan.course.path) - 3000) <= 30, `length ${G.pathLengthM(plan.course.path)}`);
+  // The outbound lane (first half, short of the stake) is a few straights, not a long bend.
+  const p = plan.course.path;
+  const legs = legsOf(p.slice(0, Math.floor(p.length / 2) - 5));
+  assert.ok(legs.length <= 3, `legs: ${legs.map((m) => m.toFixed(0)).join(", ")}`);
+});
+
 test("narrow water: the line still follows the river's bends", () => {
   const f = loadFixture("charles-river.json");
   const start = { lat: 42.3528, lon: -71.1078 };
