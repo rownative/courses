@@ -14,12 +14,14 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for how to add courses, update existing o
 
 ## Submitting a course
 
-You can submit a course via the web form at [rownative.icu/submit](https://rownative.icu/submit), or by opening a pull request directly:
+You can build a course on the map with the [route builder](https://rownative.icu/create.html) (start and finish, or a length, traced along the water from OpenStreetMap), submit one via the web form at [rownative.icu/submit](https://rownative.icu/submit), or by opening a pull request directly:
 
 1. Fork this repository.
 2. Add a JSON file to `courses/` following the schema in [`courses/SCHEMA.md`](courses/SCHEMA.md).
 3. Open a pull request — automated validation will run and report any issues as a PR comment.
-4. On passing validation the PR is merged automatically and the course appears on the map within minutes.
+4. Once validation passes, a maintainer reviews and merges the PR, and the course appears on the map within minutes.
+
+A course you build is yours alone (or anyone's you send its link to) until you choose **Submit to the library** on [My courses](https://rownative.icu/my-routes.html). That opens a pull request here like any other submission; the course goes on the public map once a maintainer has merged it. There is no way to publish a built course without that review.
 
 New courses are assigned `status: provisional` until they have been used in a timed result or endorsed by a curator.
 

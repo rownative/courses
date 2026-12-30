@@ -15,14 +15,14 @@ function escapeHtmlFrom(file) {
   return new Function(`${m[0]}; return escapeHtml;`)();
 }
 
-for (const file of ["app.js", "organiser.js"]) {
+for (const file of ["app.js", "organiser.js", "route-builder.js"]) {
   test(`${file}: escapeHtml is safe in text and in quoted attributes`, () => {
     const escapeHtml = escapeHtmlFrom(file);
     assert.strictEqual(escapeHtml(`<img a="1" b='2'>&`), "&lt;img a=&quot;1&quot; b=&#39;2&#39;&gt;&amp;");
   });
 }
 
-for (const file of ["app.js", "challenge.js"]) {
+for (const file of ["app.js", "challenge.js", "route-builder.js"]) {
   test(`${file}: tooltips built from data are escaped`, () => {
     const calls = read(file).match(/bindTooltip\(.*/g) || [];
     assert.ok(calls.length > 0);

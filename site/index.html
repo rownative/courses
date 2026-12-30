@@ -23,6 +23,8 @@
           <div class="nav-overlay-backdrop" data-dismiss="nav"></div>
           <div id="auth-status">
             <a href="challenges.html">Challenges</a>
+            <a href="create.html" id="create-link">Create</a>
+            <a href="my-routes.html" id="my-routes-link">My courses</a>
             <a href="my-times.html" id="my-times-link" class="hidden">My times</a>
             <a href="organiser.html" id="organiser-link" class="hidden">My challenges</a>
             <a href="import.html" id="import-link">Import</a>
@@ -52,6 +54,9 @@
           <label>
             <input type="checkbox" id="filter-established" checked /> Established
           </label>
+          <label id="filter-built-label" class="hidden">
+            <input type="checkbox" id="filter-built" checked /> Built by me
+          </label>
         </div>
         <div class="distance-filter">
           <label for="distance-range">Course distance</label>
@@ -67,6 +72,7 @@
           <span id="legend-liked" class="legend-item hidden"><span class="legend-dot liked"></span> Liked</span>
           <span class="legend-item"><span class="legend-dot established"></span> Established</span>
           <span class="legend-item"><span class="legend-dot provisional"></span> Provisional</span>
+          <span id="legend-built" class="legend-item hidden"><span class="legend-dot built"></span> Built by me</span>
         </div>
         <div id="liked-courses-section" class="liked-courses">
           <div class="liked-courses-title">My liked courses</div>
@@ -109,6 +115,8 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="api-config.js"></script>
   <script src="nav.js"></script>
+  <script src="map-layers.js"></script>
+  <script src="built-courses.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
