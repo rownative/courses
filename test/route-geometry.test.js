@@ -316,9 +316,9 @@ test("validateCourse agrees with validate_course.py on every library course", ()
   for (const n of files) {
     const data = JSON.parse(fs.readFileSync(path.join(dir, n), "utf8"));
     const js = G.validateCourse(data);
-    const pyOk = out.split("\n").includes(`${path.join(dir, n)}: OK`);
+    const pyOk = out.split(/\r?\n/).includes(`${path.join(dir, n)}: OK`);
     assert.equal(js.ok, pyOk, `${n}: js=${js.ok} (${js.error}) py=${pyOk}`);
-    const pyWarnings = out.split("\n").filter((l) => l.startsWith(`${path.join(dir, n)}: warning:`)).length;
+    const pyWarnings = out.split(/\r?\n/).filter((l) => l.startsWith(`${path.join(dir, n)}: warning:`)).length;
     assert.equal(js.warnings.length, pyWarnings, `${n} warnings`);
   }
 });

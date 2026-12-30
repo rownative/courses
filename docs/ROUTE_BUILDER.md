@@ -95,5 +95,11 @@ saved course with the same rules before storing it.
 | `/api/routes/{id}.kml` / `.gpx` | GET | same | KML (generate_kml layout, gates plus `Path`) / GPX (path as a track) |
 | `/api/courses/{id}/calculate-time`, `/api/courses/{id}/course-times` | POST | Cookie | Also accept a built course id (`r-…`): my own, or one shared by link or submitted |
 
+Times on a built course stay under its `r-…` id whatever happens to it. Editing the gates
+marks earlier times as measured on an earlier version (renaming doesn't). Deleting the course
+keeps the times, marked as on a deleted course. Submitting keeps the `r-…` course, locked,
+beside its library copy, so its times stay readable under its name; they are not moved to the
+library id.
+
 Built courses with **In CrewNerd** ticked go in the liked-courses KML, unless the same course
 is already liked from the library.
