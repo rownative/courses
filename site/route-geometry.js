@@ -66,6 +66,11 @@
   const PATH_STEP_M = 15;
   const MAX_GRID_CELLS = 6000000;
   const MIN_CELL_M = 3;
+  /** Fine re-check grids cover the line this much at a time, with this margin either side. */
+  const FINE_CHUNK_M = 1500;
+  const FINE_MARGIN_M = 150;
+  /** Water this close to a lock gate or chamber counts as passable, whatever its width. */
+  const LOCK_PASS_M = 30;
 
   const DEFAULT_LINE_WIDTH_M = { river: 20, canal: 12, tidal_channel: 15, fairway: 40, stream: 3 };
   const AREA_WATERWAYS = new Set(["riverbank", "dock", "boatyard"]);
@@ -198,6 +203,18 @@
       if ((yi > pt.lat) !== (yj > pt.lat) && pt.lon < ((xj - xi) * (pt.lat - yi)) / (yj - yi) + xi) inside = !inside;
     }
     return inside;
+  }
+
+  /** { south, west, north, east } around every point of every ring. */
+  function ringsBox(rings) {
+    const b = { south: Infinity, west: Infinity, north: -Infinity, east: -Infinity };
+    for (const r of rings) {
+      for (const p of r) {
+        b.south = Math.min(b.south, p.lat); b.north = Math.max(b.north, p.lat);
+        b.west = Math.min(b.west, p.lon); b.east = Math.max(b.east, p.lon);
+      }
+    }
+    return b;
   }
 
   function bboxesOverlap(a, b) {
@@ -426,7 +443,13 @@ out geom;`;
           out.restrictions.push({ name, rings: closed ? [coords] : [], line: closed ? null : coords, tags });
         }
         if (isWaterArea(tags) && closed) out.areas.push({ name, rings: [coords], tags });
-        else if (LINE_WATERWAYS.has(tags.waterway)) out.lines.push({ name, coords, tags });
+        else if (LINE_WATERWAYS.has(tags.waterway)) {
+          out.lines.push({ name, coords, tags });
+          // A culverted or tunnelled reach is water no boat can row: refuse it like a weir,
+          // along its whole length and across the waterway's width.
+          const under = undergroundKind(tags);
+          if (under) out.barriers.push({ kind: under, name, coords, tags, alongM: lineWidthM(tags) / 2 + 2 });
+        }
         continue;
       }
       if (el.type === "relation") {
@@ -442,6 +465,18 @@ out geom;`;
       }
     }
     return out;
+  }
+
+  /** "culvert" or "tunnel" for a waterway that runs underground or under cover, else null. */
+  function undergroundKind(tags) {
+    if (tags.tunnel === "culvert") return "culvert";
+    if ((tags.tunnel && tags.tunnel !== "no") || tags.covered === "yes") return "tunnel";
+    return null;
+  }
+
+  /** Width (m) of a waterway line: its width tag, else a typical width for its kind. */
+  function lineWidthM(tags) {
+    return parseWidthM(tags, DEFAULT_LINE_WIDTH_M[tags.waterway] || 10);
   }
 
   function parseWidthM(tags, fallback) {
@@ -536,8 +571,18 @@ out geom;`;
       }
     }
 
-    // Waterway lines become corridors as wide as their width tag (or a typical width).
-    const stampLine = (coords, halfM, fn) => {
+    // Waterway lines become corridors as wide as their width tag (or a typical width), except
+    // where they run inside a mapped water area: there the area's banks decide (courses#35).
+    const areaBoxes = features.areas.map((a) => ({ a, box: ringsBox(a.rings) }));
+    const inArea = (x, y) => {
+      const p = toLL(x, y);
+      for (const { a, box } of areaBoxes) {
+        if (p.lat < box.south || p.lat > box.north || p.lon < box.west || p.lon > box.east) continue;
+        if (a.rings.filter((r) => pointInPolygonLL(p, r)).length % 2 === 1) return true;
+      }
+      return false;
+    };
+    const stampLine = (coords, halfM, fn, skip) => {
       const pts = coords.map(toXY);
       const rCells = Math.max(0.5, halfM / S);
       for (let i = 0; i < pts.length - 1; i++) {
@@ -547,6 +592,8 @@ out geom;`;
         for (let s = 0; s <= steps; s++) {
           const x = p.x + ((q.x - p.x) * s) / steps, y = p.y + ((q.y - p.y) * s) / steps;
           const ri = Math.ceil(rCells);
+          if (x < -ri - 1 || y < -ri - 1 || x > cols + ri + 1 || y > rows + ri + 1) continue;
+          if (skip && skip(x, y)) continue;
           for (let dy = -ri; dy <= ri; dy++) {
             for (let dx = -ri; dx <= ri; dx++) {
               const c = Math.floor(x) + dx, r = Math.floor(y) + dy;
@@ -559,17 +606,22 @@ out geom;`;
       }
     };
     for (const l of features.lines) {
-      const w = parseWidthM(l.tags, DEFAULT_LINE_WIDTH_M[l.tags.waterway] || 10);
+      const w = lineWidthM(l.tags);
       stampLine(l.coords, w / 2, (i, dM) => {
         water[i] = 1;
         lineClear[i] = Math.max(lineClear[i], w / 2 - dM);
-      });
+      }, inArea);
     }
+    // Lock chambers are often narrower than a scull's blades (6 m on the Forth and Clyde),
+    // but crews pass them by locking through, which checkRoute warns about: let the line
+    // through the water around a lock.
+    const lockPass = new Uint8Array(n);
+    for (const l of features.locks) stampLine(l.coords.length === 1 ? [l.coords[0], l.coords[0]] : l.coords, LOCK_PASS_M, (i) => { lockPass[i] = 1; });
     for (const b of features.barriers) {
       if (b.coords.length === 1) {
         stampLine([b.coords[0], b.coords[0]], 8, (i) => { blocked[i] = 1; });
       } else {
-        stampLine(b.coords, Math.max(S, 4), (i) => { blocked[i] = 1; });
+        stampLine(b.coords, Math.max(S, 4, b.alongM || 0), (i) => { blocked[i] = 1; });
       }
     }
 
@@ -593,12 +645,13 @@ out geom;`;
     for (let i = 0; i < n; i++) {
       if (!water[i]) continue;
       const e = d2[i] >= INF ? Math.max(cols, rows) * S : Math.sqrt(d2[i]) * S - S / 2;
-      clear[i] = Math.max(e, lineClear[i], S / 2);
+      clear[i] = Math.max(e, lineClear[i], S / 2, lockPass[i] ? MIN_CLEARANCE_M : 0);
     }
 
     return {
       bbox, cols, rows, S, water, clear, blocked,
       toXY, toLL,
+      lockPass,
       cellOf(p) {
         const xy = toXY(p);
         const c = Math.floor(xy.x), r = Math.floor(xy.y);
@@ -1341,6 +1394,22 @@ out geom;`;
     return pts;
   }
 
+  /** Fine (MIN_CELL_M) water grids covering a path, a chunk of FINE_CHUNK_M at a time. */
+  function fineGridsAlong(features, path) {
+    const grids = [];
+    let chunk = [path[0]], acc = 0;
+    for (let i = 1; i < path.length; i++) {
+      acc += distLL(path[i - 1], path[i]);
+      chunk.push(path[i]);
+      if (acc >= FINE_CHUNK_M || i === path.length - 1) {
+        grids.push(createWaterGrid(features, bboxAround(chunk, FINE_MARGIN_M), { cellM: MIN_CELL_M }));
+        chunk = [path[i]];
+        acc = 0;
+      }
+    }
+    return grids;
+  }
+
   class PlanError extends Error {}
 
   function snapOrRefuse(grid, p, label) {
@@ -1383,6 +1452,7 @@ out geom;`;
         if (!res.ok) throw new PlanError(res.error);
         checkOpts = { skipNear: [{ point: res.turnPoint, radius: STAKE_RADIUS_M * 3 }] };
       }
+      if (grid.S > MIN_CELL_M * 1.05) checkOpts.fineGrids = fineGridsAlong(features, res.course.path);
       const check = checkRoute(grid, features, res.course, checkOpts);
       if (params.mode !== "finish" && Math.abs(check.lengthM - params.lengthM) > Math.max(10, params.lengthM * 0.01)) {
         check.errors.push(`The traced length is ${Math.round(check.lengthM)} m, not the ${params.lengthM} m you asked for.`);
@@ -1460,19 +1530,24 @@ out geom;`;
       after = polys[Math.min(polys.length - 1, nearestIdx + 1)].name;
       return `${before} and ${after}`;
     };
+    // On a long request the tracing grid is coarse (9 m cells for 10 km), too coarse to see
+    // a 3 m stream or a narrow neck: check the line on fine grids around it (courses#35).
+    const fine = o.fineGrids || [];
+    const gridAt = (p) => fine.find((g) => g.contains(p)) || grid;
     let landAt = -1, narrowAt = -1;
-    const dense = resample(path, Math.max(2, grid.S / 2));
+    const dense = resample(path, Math.max(1.5, (fine.length ? MIN_CELL_M : grid.S) / 2));
     const skip = o.skipNear || [];
     for (let i = 0; i < dense.length; i++) {
       const p = dense[i];
       if (skip.some((s) => distLL(s.point, p) <= s.radius)) continue;
-      const cell = grid.cellOf(p);
-      if (cell < 0 || !grid.water[cell]) { landAt = i; break; }
-      // The clearance grid is coarse (3 m cells or more), so a low cell value only flags a
-      // candidate: measure the water across the line before calling it narrow.
-      if (grid.clear[cell] < MIN_CLEARANCE_M && narrowAt < 0) {
-        const w = widthsAt(grid, dense, i);
-        if (w.left + w.right + grid.S / 2 < MIN_WATER_WIDTH_M) narrowAt = i;
+      const g = gridAt(p);
+      const cell = g.cellOf(p);
+      if (cell < 0 || !g.water[cell]) { landAt = i; break; }
+      // Even 3 m cells are coarse for clearance, so a low cell value only flags a candidate:
+      // measure the water across the line before calling it narrow.
+      if (g.clear[cell] < MIN_CLEARANCE_M && narrowAt < 0 && !g.lockPass[cell]) {
+        const w = widthsAt(g, dense, i);
+        if (w.left + w.right + g.S / 2 < MIN_WATER_WIDTH_M) narrowAt = i;
       }
     }
     if (landAt >= 0) {
@@ -1484,7 +1559,8 @@ out geom;`;
     if (narrowAt >= 0) errors.push(`The water is narrower than ${MIN_WATER_WIDTH_M} m at ${describePlace(features, dense[narrowAt])}.`);
 
     for (const b of features.barriers) {
-      const hit = b.coords.length === 1 ? path.some((p) => distLL(p, b.coords[0]) <= 12) : crossesLine(path, b.coords);
+      const hit = b.coords.length === 1 ? path.some((p) => distLL(p, b.coords[0]) <= 12)
+        : crossesLine(path, b.coords) || (b.alongM > 0 && path.some((p) => nearLine(p, b.coords, b.alongM)));
       if (hit) errors.push(`The line crosses a ${b.kind}${b.name ? ` ("${b.name}")` : ""} at ${describePlace(features, b.coords[0])}.`);
     }
     // Lock chambers and their gates are several OSM objects: one warning, one name per lock.

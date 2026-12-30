@@ -462,3 +462,56 @@ test("start and length: via-points further than the length are refused with a re
   assert.equal(plan.ok, false);
   assert.match(plan.error, /via-points.*further than the 1000 m/i);
 });
+
+// ── Review fixes: water checks (courses#35) ──────────────────────────────────────
+/** A grid as coarse as a long request gets (about 9 m cells). */
+const coarseGrid = (features, points) => G.createWaterGrid(features, G.bboxAround(points, 1500), { cellM: 9 });
+const refused = (plan) => !plan.ok || plan.check.errors.length > 0;
+
+test("a canal in a culvert or tunnel is refused, and the message says so", () => {
+  for (const tags of [{ tunnel: "culvert" }, { tunnel: "yes" }, { covered: "yes" }]) {
+    const f = G.parseOverpass({
+      elements: [
+        { type: "way", id: 1, tags: { waterway: "canal", name: "Test Canal" }, geometry: [ll(0, 0), ll(1500, 0)] },
+        { type: "way", id: 2, tags: { waterway: "canal", name: "Test Canal", ...tags }, geometry: [ll(1500, 0), ll(1900, 0)] },
+        { type: "way", id: 3, tags: { waterway: "canal", name: "Test Canal" }, geometry: [ll(1900, 0), ll(4100, 0)] },
+      ],
+    });
+    const plan = G.planCourse(f, { mode: "finish", start: ll(1000, 0), finish: ll(2500, 0), vias: [] }, {});
+    assert.ok(refused(plan), JSON.stringify(tags));
+    assert.match(plan.error || plan.check.errors.join(" "), /culvert|tunnel/, JSON.stringify(tags));
+  }
+});
+
+test("where water is mapped as an area its banks decide, not the centreline's typical width", () => {
+  const left = [ll(0, -30), ll(1990, -30), ll(1990, 30), ll(0, 30), ll(0, -30)];
+  const neck = [ll(1990, -2.5), ll(2010, -2.5), ll(2010, 2.5), ll(1990, 2.5), ll(1990, -2.5)];
+  const right = [ll(2010, -30), ll(4100, -30), ll(4100, 30), ll(2010, 30), ll(2010, -30)];
+  const f = G.parseOverpass({
+    elements: [left, neck, right].map((g, i) => ({ type: "way", id: 10 + i, tags: { natural: "water", name: "Narrow Water" }, geometry: g }))
+      .concat([{ type: "way", id: 20, tags: { waterway: "river", name: "Narrow Water" }, geometry: [ll(0, 0), ll(4100, 0)] }]),
+  });
+  const plan = G.planCourse(f, { mode: "finish", start: ll(1000, 0), finish: ll(3000, 0), vias: [] }, {});
+  assert.ok(refused(plan), "a 5 m neck with a river line through it must be refused");
+  assert.match(plan.error || plan.check.errors.join(" "), /wide|narrower/);
+});
+
+test("a long request's coarse grid doesn't let a 3 m stream through: the line is re-checked on a fine grid", () => {
+  const f = G.parseOverpass({ elements: [{ type: "way", id: 1, tags: { waterway: "stream", name: "Test Brook" }, geometry: [ll(0, 0), ll(4100, 0)] }] });
+  const pts = [ll(500, 0), ll(2500, 0)];
+  const plan = G.planCourse(f, { mode: "finish", start: pts[0], finish: pts[1], vias: [] }, {}, { grid: coarseGrid(f, pts) });
+  assert.ok(refused(plan), "a 3 m stream is not rowable");
+});
+
+test("a coarse grid can't carry the line across a 5 m dam, wherever it sits", () => {
+  // The river is 12 m wide, narrower than the 20 m a river centreline is assumed to be, and
+  // the dam spans the mapped water only.
+  for (let k = 0; k < 10; k++) {
+    const x = 1500 + k * 0.9;
+    const dam = { type: "way", id: 3, tags: { waterway: "dam", name: "Test Dam" }, geometry: [ll(x, -6.5), ll(x + 5, -6.5), ll(x + 5, 6.5), ll(x, 6.5), ll(x, -6.5)] };
+    const f = river(12, [dam]);
+    const pts = [ll(500, 0), ll(2500, 0)];
+    const plan = G.planCourse(f, { mode: "finish", start: pts[0], finish: pts[1], vias: [] }, {}, { grid: coarseGrid(f, pts) });
+    assert.ok(refused(plan), `dam at ${x.toFixed(1)} m was crossed`);
+  }
+});
