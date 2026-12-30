@@ -446,7 +446,7 @@
     "center_lat": 56.959194,
     "center_lon": -2.199599,
     "distance_m": 0,
-    "status": "established",
+    "status": "provisional",
     "notes": "Out and return to Stonehaven Harbour\n\nStart and finish at outer harbour entrance",
     "has_path": false
   },
@@ -457,7 +457,7 @@
     "center_lat": 56.895039,
     "center_lon": -2.214855,
     "distance_m": 22,
-    "status": "established",
+    "status": "provisional",
     "notes": "Start and finish at Catterline Pier",
     "has_path": false
   },
@@ -523,7 +523,7 @@
     "center_lat": 56.959194,
     "center_lon": -2.199599,
     "distance_m": 0,
-    "status": "established",
+    "status": "provisional",
     "notes": "Start and finish at outer harbour entrance",
     "has_path": false
   },
@@ -534,7 +534,7 @@
     "center_lat": 56.895039,
     "center_lon": -2.214855,
     "distance_m": 22,
-    "status": "established",
+    "status": "provisional",
     "notes": "Start and finish at Catterline Pier",
     "has_path": false
   },

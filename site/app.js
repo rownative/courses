@@ -303,7 +303,7 @@
         kmlBase = "./kml/";
         showLoadError("Courses: " + (e.message || String(e)));
         if (detailContent) {
-          detailContent.innerHTML = `<p class="error">Could not load courses: ${e.message}</p>`;
+          detailContent.innerHTML = `<p class="error">Could not load courses: ${escapeHtml(e.message)}</p>`;
           detailPanel?.classList.remove("hidden");
         }
       });
@@ -331,7 +331,7 @@
     list.innerHTML = likedCourses
       .map((c) => {
         const name = (c.name || c.id).length > 35 ? (c.name || c.id).slice(0, 32) + "…" : (c.name || c.id);
-        return `<li><a href="#" data-id="${c.id}" class="liked-course-link">${escapeHtml(name)}</a></li>`;
+        return `<li><a href="#" data-id="${escapeHtml(c.id)}" class="liked-course-link">${escapeHtml(name)}</a></li>`;
       })
       .join("");
     list.querySelectorAll(".liked-course-link").forEach((a) => {
@@ -420,8 +420,9 @@
   function applyFilters() {
     const search = searchEl?.value || "";
     const country = countryFilter?.value || "";
-    const rangeVal = distanceRange?.value || "0-25";
-    const [minKm, maxKm] = rangeVal.split("-").map((s) => parseFloat(s) || 0);
+    const rangeVal = distanceRange?.value || "0-";
+    // An empty upper bound ("10-") means no limit.
+    const [minKm, maxKm = Infinity] = rangeVal.split("-").map((s) => (s === "" ? undefined : parseFloat(s)));
     const dMin = minKm * 1000;
     const dMax = maxKm * 1000;
     const showProvisional = filterProvisional?.checked !== false;
@@ -457,7 +458,7 @@
       m.courseId = c.id;
       m.on("click", () => showDetail(c.id));
       const tooltipText = c.name ? `${c.name} (ID: ${c.id})` : c.id;
-      m.bindTooltip(tooltipText, { direction: "top" });
+      m.bindTooltip(escapeHtml(tooltipText), { direction: "top" });
       markersLayer.addLayer(m);
     });
 
@@ -600,11 +601,12 @@
     let html = `
       <h2>${escapeHtml(meta.name)}</h2>
       <p class="course-id"><strong>ID:</strong> <code>${idHtml}</code> — <code>courses/${idHtml}.json</code></p>
-      <p><strong>Distance:</strong> ${meta.distance_m || "—"} m</p>
+      <p><strong>Distance:</strong> ${escapeHtml(meta.distance_m || "—")} m</p>
       ${pathPts.length ? `<p><strong>Traced path:</strong> ${(pathLengthM(pathPts) / 1000).toFixed(1)} km (${pathPts.length} points)</p>` : ""}
       <p><strong>Country:</strong> ${escapeHtml(meta.country || "—")}</p>
-      <p><strong>Status:</strong> <span class="badge ${meta.status}">${meta.status}</span></p>
+      <p><strong>Status:</strong> <span class="badge ${escapeHtml(meta.status)}">${escapeHtml(meta.status)}</span></p>
       ${meta.notes ? `<p class="notes">${escapeHtml(meta.notes)}</p>` : ""}
+      ${meta.status === "provisional" && full.comment ? `<p class="notes"><strong>Known issue:</strong> ${escapeHtml(full.comment)}</p>` : ""}
       <p>
         <a href="${kmlUrl}" download="${idHtml}.kml" class="btn">Download KML</a>
         ${likeButtonHtml}
@@ -651,7 +653,7 @@
               pts.push(pts[0]);
             }
             const layer = L.polygon(pts, getPolygonOptions());
-            layer.bindTooltip(poly.name || `Gate ${idx}`);
+            layer.bindTooltip(escapeHtml(poly.name || `Gate ${idx}`));
             courseDetailLayer.addLayer(layer);
           }
         });
@@ -688,9 +690,7 @@
   }
 
   function escapeHtml(s) {
-    const d = document.createElement("div");
-    d.textContent = s;
-    return d.innerHTML;
+    return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
 
   function toggleLike(id) {
