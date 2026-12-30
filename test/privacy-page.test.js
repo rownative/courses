@@ -18,3 +18,11 @@ test("says link courses are readable without signing in", () => {
 test("names the Overpass servers the browser sends the map area to", () => {
   assert.match(text, /map area around the points you chose to an Overpass server \( overpass-api\.de , with overpass\.kumi\.systems as a fallback\)/);
 });
+
+test("names the map tile providers, including Esri satellite and OpenSeaMap sea marks", () => {
+  assert.match(text, /Map tiles .*OpenStreetMap.*Esri.*server\.arcgisonline\.com.*OpenSeaMap.*tiles\.openseamap\.org/);
+});
+
+test("names unpkg, which serves the map library", () => {
+  assert.match(text, /Leaflet map library from unpkg\.com/);
+});
