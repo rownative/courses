@@ -1,7 +1,7 @@
 /**
- * Built courses (route builder, r-... ids) on the map and in search: the signed-in rower's
- * own, from /api/me/routes, whatever their sharing setting; and the courses rowers chose to
- * list for everyone ("public"), from GET /api/routes. "Anyone with the link" stays unlisted.
+ * The signed-in rower's built courses (route builder, r-... ids) on the map and in search.
+ * Only the rower's own courses, from /api/me/routes, whatever their sharing setting:
+ * "Anyone with the link" stays unlisted for everyone else.
  */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
@@ -32,7 +32,6 @@
       center_lon: c.center_lon,
       status: BUILT_STATUS,
       built: true,
-      own: true,
       visibility: route.visibility,
     };
   }
@@ -42,28 +41,18 @@
     return !!c && Number.isFinite(c.center_lat) && Number.isFinite(c.center_lon);
   }
 
-  /** A row from GET /api/routes (already a map entry), marked as someone's listed course. */
-  function toListedEntry(e) {
-    return { ...e, status: BUILT_STATUS, built: true, own: false };
-  }
-
   /**
-   * The course list with built courses in place of any earlier copy of them: the rower's own
-   * routes, then the listed ones that aren't theirs. A submitted course whose library copy is
-   * already listed shows once, as the library course.
+   * The course list with the rower's built courses in place of any earlier copy of them.
+   * A submitted course whose library copy is already listed shows once, as the library course.
    */
-  function withBuiltCourses(courses, routes, listed) {
+  function withBuiltCourses(courses, routes) {
     const library = courses.filter((c) => !isBuilt(c));
     const libraryIds = new Set(library.map((c) => String(c.id)));
-    const own = (routes || [])
+    const built = (routes || [])
       .filter(hasCentre)
       .filter((r) => !(r.libraryId && libraryIds.has(String(r.libraryId))))
       .map(toMapEntry);
-    const ownIds = new Set(own.map((c) => String(c.id)));
-    const others = (listed || [])
-      .filter((e) => e && e.id && Number.isFinite(e.center_lat) && Number.isFinite(e.center_lon) && !ownIds.has(String(e.id)))
-      .map(toListedEntry);
-    return library.concat(own, others);
+    return library.concat(built);
   }
 
   /** Where a built course's JSON, KML and editor live. */

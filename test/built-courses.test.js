@@ -42,7 +42,6 @@ test("a built course becomes a map entry with the library's fields, marked as bu
     center_lon: 16.45,
     status: B.BUILT_STATUS,
     built: true,
-    own: true,
     visibility: "private",
   });
   assert.equal(B.isBuilt(e), true);
@@ -96,41 +95,4 @@ test("the map page loads built courses when signed in and gives them their own f
 
 test("My courses links each course to its place on the map", () => {
   assert.match(read("my-routes.js"), /index\.html#course-\$\{encodeURIComponent\(route\.id\)\}/);
-});
-
-// ── Courses other rowers listed for everyone (visibility "public", GET /api/routes) ──
-const listed = (over) => ({ id: "r-pub1", name: "Listed lake", country: "GB", notes: "", distance_m: 2000, center_lat: 51.5, center_lon: -0.1, status: "built", built: true, visibility: "public", ...over });
-
-test("courses listed for everyone join the map, after the rower's own", () => {
-  const merged = B.withBuiltCourses([{ id: 1, name: "Library" }], [route()], [listed()]);
-  assert.deepEqual(merged.map((c) => c.id), [1, "r-abc123", "r-pub1"]);
-  assert.equal(merged[2].own, false);
-  assert.equal(B.isBuilt(merged[2]), true);
-});
-
-test("the rower's own listed course shows once, as theirs", () => {
-  const merged = B.withBuiltCourses([], [route({ visibility: "public" })], [listed({ id: "r-abc123" })]);
-  assert.equal(merged.length, 1);
-  assert.equal(merged[0].own, true);
-});
-
-test("signed out, listed courses still show; a bad row is left off", () => {
-  const merged = B.withBuiltCourses([], [], [listed(), { id: "r-bad", center_lat: null }, null]);
-  assert.deepEqual(merged.map((c) => c.id), ["r-pub1"]);
-});
-
-test("the map loads the public list for everyone, and labels others' courses", () => {
-  const app = read("app.js");
-  assert.match(app, /\$\{API_BASE\}\/routes`/, "fetches GET /api/routes");
-  assert.match(app, /Built by a rower/);
-  assert.match(read("index.html"), /legend-dot built-others/);
-});
-
-test("Everyone (listed on the map) is a choice when saving and in My courses", () => {
-  assert.match(read("create.html"), /<option value="public">Everyone \(listed on the map\)<\/option>/);
-  assert.match(read("my-routes.js"), /\["public", "Everyone \(listed on the map\)"\]/);
-});
-
-test("the privacy page says listed courses are public on the map", () => {
-  assert.match(read("privacy.html"), /Everyone \(listed on the map\)/);
 });

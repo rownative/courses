@@ -42,16 +42,10 @@
     statusEl.className = t ? (isError ? "builder-result error" : "builder-result") : "";
   }
 
-  const SHARING_NOTE = {
-    private: "only you can see it",
-    link: "anyone with the link can open it",
-    public: "listed on the map and in search for everyone",
-  };
-
   function row(route) {
     const c = route.course;
     const vis = el("select", { "aria-label": `Who can see ${c.name}` });
-    [["private", "Only me"], ["link", "Anyone with the link"], ["public", "Everyone (listed on the map)"]].forEach(([v, t]) => vis.appendChild(el("option", { value: v, text: t })));
+    [["private", "Only me"], ["link", "Anyone with the link"]].forEach(([v, t]) => vis.appendChild(el("option", { value: v, text: t })));
     if (route.visibility === "submitted") {
       vis.appendChild(el("option", { value: "submitted", text: "Submitted to the library" }));
       vis.disabled = true;
@@ -66,7 +60,7 @@
         });
         route.visibility = vis.value;
         render(current);
-        setStatus(`${c.name}: ${SHARING_NOTE[vis.value] || "only you can see it"}.`);
+        setStatus(`${c.name}: ${vis.value === "link" ? "anyone with the link can open it" : "only you can see it"}.`);
       } catch (e) {
         setStatus(`Could not change who can see it: ${e.message}`, true);
       }
