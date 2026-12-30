@@ -61,5 +61,19 @@
     return { json: `${apiBase}/routes/${p}`, kml: `${apiBase}/routes/${p}.kml`, edit: `create.html?id=${p}` };
   }
 
-  return { BUILT_STATUS, isBuilt, toMapEntry, withBuiltCourses, builtCourseUrls };
+  /**
+   * The id a course has on this rower's map, or null if it isn't there: a library course is
+   * always there; a built (r-...) one only if it is among the rower's own routes and has a centre,
+   * and as its library copy once that is listed (as withBuiltCourses does).
+   */
+  function mapCourseIdFor(courseId, routes, libraryIds) {
+    const id = String(courseId);
+    if (!id.startsWith("r-")) return id;
+    const r = (routes || []).find((x) => String((x.course && x.course.id) || x.id) === id || String(x.id) === id);
+    if (!r || !hasCentre(r)) return null;
+    if (r.libraryId && libraryIds && libraryIds.has(String(r.libraryId))) return String(r.libraryId);
+    return id;
+  }
+
+  return { BUILT_STATUS, isBuilt, toMapEntry, withBuiltCourses, builtCourseUrls, mapCourseIdFor };
 });
