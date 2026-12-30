@@ -1294,15 +1294,25 @@ out geom;`;
     const stations = cappedStations(dense);
     const polygons = [];
     const quads = [];
+    const placedAt = []; // the dense index each placed gate sits at
     const problems = [];
     const gateAt = (si) => {
       const w = widthsAt(grid, dense, si);
       const half = Math.max(GATE_MIN_HALF_M, Math.min(GATE_MAX_HALF_M, Math.max(w.left, w.right) + 5));
       return { w, half, q: fitGate(dense[si], w.t, w.n, half, quads) };
     };
+    const place = (q, si) => {
+      quads.push(q);
+      placedAt.push(si);
+      polygons.push({ name: "", order: 0, points: q });
+    };
     stations.forEach((si, k) => {
       const isEnd = k === 0 || k === stations.length - 1;
       let { w, half, q } = gateAt(si);
+      if (!q && k === stations.length - 1 && k > 0) {
+        placeFinishFirst(si, w, half);
+        return;
+      }
       if (!q && isEnd) q = gateQuad(dense[si], w.t, w.n, half, 4);
       // A full-width gate that doesn't fit here may fit a little way along the line, between
       // the gates either side: the nearest spot keeps the turn timed without a mini gate.
@@ -1312,9 +1322,42 @@ out geom;`;
         if (!q && si - d > prev) q = gateAt(si - d).q;
       }
       if (!q) { problems.push(si); return; }
-      quads.push(q);
-      polygons.push({ name: "", order: 0, points: q });
+      place(q, si);
     });
+
+    /**
+     * The Finish has priority over the gates before it (courses#47): a full Finish is laid
+     * first, and each gate it overlaps is laid again at the nearest spot back along the line
+     * that clears it, or dropped if there is none. Before, the Finish was squeezed on top of
+     * the last gate and the course was refused.
+     */
+    function placeFinishFirst(si, w, half) {
+      const full = gateQuad(dense[si], w.t, w.n, half, GATE_DEPTH_M);
+      const moved = [];
+      for (let j = quads.length - 1; j >= 1; j--) {
+        if (polygonsOverlap(full, quads[j])) {
+          moved.unshift(placedAt[j]);
+          quads.splice(j, 1); placedAt.splice(j, 1); polygons.splice(j, 1);
+        }
+      }
+      if (overlapsAny(full, quads)) {
+        // Only the Start is in the way: keep the old shallow Finish.
+        place(gateQuad(dense[si], w.t, w.n, half, 4), si);
+        return;
+      }
+      quads.push(full); // so the gates laid again below clear it
+      for (const at of moved) {
+        const floor = placedAt[placedAt.length - 1];
+        let q = null, spot = at;
+        for (let d = 0; !q && at - d > floor; d++) { spot = at - d; q = gateAt(spot).q; }
+        if (!q) { problems.push(at); continue; }
+        quads.splice(quads.length - 1, 0, q);
+        placedAt.push(spot);
+        polygons.push({ name: "", order: 0, points: q });
+      }
+      quads.pop();
+      place(full, si);
+    }
     polygons.forEach((p, i) => {
       p.order = i;
       p.name = i === 0 ? "Start" : i === polygons.length - 1 ? "Finish" : `Gate ${i}`;
