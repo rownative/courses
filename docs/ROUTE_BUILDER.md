@@ -1,0 +1,78 @@
+# Route builder
+
+`site/create.html` lets a signed-in rower make a course from the map
+([courses #34](https://github.com/rownative/courses/issues/34)). It writes exactly the
+[course schema](../courses/SCHEMA.md); nothing new is added to it.
+
+## Files
+
+| File | Role |
+| ---- | ---- |
+| `site/route-geometry.js` | All geometry, no DOM or network: OSM parsing, the water raster, tracing, gates, realism checks, a port of `scripts/validate_course.py`, KML and GPX. Runs in the browser and under `node --test`. |
+| `site/route-builder.js` | The page: map, controls, Overpass fetch, save. |
+| `site/my-routes.html` / `my-routes.js` | The rower's built courses: share, download, submit, delete. |
+| `scripts/serve_dev.py` | Mocks the Worker's `/api/me/routes` and `/api/routes/{id}` for local work. |
+| `test/route-geometry.test.js` | Synthetic water plus recorded OSM crops in `test/fixtures/osm/`. |
+
+## How a line is traced
+
+1. **Water.** One Overpass request fetches the water around the start (and finish, or the
+   requested length) as `out geom`: water areas and multipolygons, `waterway` lines, dams,
+   weirs, waterfalls, locks, bridges and restricted areas. The browser does the rest.
+2. **Raster.** Water areas are filled onto a grid in Web Mercator (so the blue overlay sits
+   exactly on the tiles; 3 m cells, coarser for very large areas). Waterways that are mapped
+   only as a line become corridors as wide as their `width` tag or a typical width. An exact
+   distance transform gives every cell its distance to the nearest bank. Dams, weirs and
+   waterfalls are marked impassable.
+3. **Route.** A* (start and finish) or Dijkstra (length) runs over cells at least 4 m from the
+   bank (8 m of water), with a cost that rises within 25 m of a bank, so the line keeps to the
+   middle of a river but cuts straight across a lake.
+4. **Smoothing.** The cell staircase is string-pulled only where the shortcut keeps the
+   clearance the route had, so bends are filleted a little inside rather than cut across land,
+   then rounded (Chaikin) and resampled every 15 m. Any resampled leg that would graze a bank
+   gets its original vertices back.
+5. **Length mode** grows a shortest-path tree from the start, picks the branch that leaves the
+   start upstream or downstream (from the way direction of the nearest river or canal) or in a
+   compass direction, and cuts it at exactly the requested length. If the water runs out first
+   it says so and offers the longest length, or an out-and-back.
+6. **Out and back** keeps to one side going out and the other coming back (half the water each
+   side, at most 15 m from the middle), rounds the turn point at ≥ 10 m, and finds the turn by
+   bisection so the whole row is the requested length.
+
+## Gates
+
+Start, `Gate n`, Finish are 4-point quadrilaterals across the water, perpendicular to the line,
+as wide as the water (clamped to 20–300 m) and 15 m deep. A gate goes wherever the gate chord
+would fall more than 0.2% short of the traced line, and at least every 500 m, so `distance_m`
+(the centroid chain, computed like `polygon_chain_length_m`) lands within 1% of the traced
+length and CrewNerd times through every bend. Where gates would overlap on a tight bend the
+depth shrinks first, then the width. On an out-and-back each lane has its own half-width gates
+2 m apart, plus a `Turn` gate beyond the stake.
+
+## Refusals and warnings
+
+| Check | Result |
+| ----- | ------ |
+| Line leaves the water | Refused, naming the gates either side |
+| Water narrower than 8 m | Refused, naming the place |
+| Dam, weir or waterfall in the way | Refused, naming it |
+| Start or finish more than 150 m from rowable water | Refused |
+| Lock on the line | Warning ("you'll have to lock through"), one per lock |
+| `boat=no`, `access=no`, nature reserve or military area | Warning with the tag |
+| Bridge | Listed, and added to the notes |
+| Under 100 m or over 25 km | Refused |
+| Course file fails `validate_course.py` rules, or has any warning | Refused |
+| Length mode more than ±1% / 10 m off | Refused |
+
+The Worker re-checks every saved course with the same rules before storing it.
+
+## Worker API
+
+| Endpoint | Method | Auth | Description |
+| -------- | ------ | ---- | ----------- |
+| `/api/me/routes` | GET | Cookie / API key | `{ routes: [...] }` |
+| `/api/me/routes` | POST | Cookie | Body `{ course, visibility: "private"\|"link", params }`. Validated; returns `{ route }` |
+| `/api/me/routes/{id}` | GET / PUT / DELETE | Cookie | Read, update (`course`, `visibility`, `params`), delete |
+| `/api/me/routes/{id}/submit` | POST | Cookie | Opens a library PR with the course JSON; returns `{ prUrl }` |
+| `/api/routes/{id}` | GET | — for `link`/`submitted`, owner for `private` | Course JSON, schema-identical to `courses/{id}.json`, `Access-Control-Allow-Origin: *` |
+| `/api/routes/{id}.kml` / `.gpx` | GET | same | KML (generate_kml layout, gates plus `Path`) / GPX (path as a track) |

@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Create a course | rownative.icu</title>
+  <link rel="icon" href="logo.png" type="image/png" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="create.css" />
+</head>
+<body class="builder-body">
+  <header>
+    <div class="header-top">
+      <div class="header-brand">
+        <h1><a href="index.html"><img src="logo.png" alt="" class="logo" /> Rowing Courses</a></h1>
+        <p class="tagline">Create a course from the map</p>
+      </div>
+      <button type="button" class="hamburger" id="nav-toggle" aria-label="Menu" aria-expanded="false" aria-controls="nav-overlay">
+        <span></span><span></span><span></span>
+      </button>
+      <div class="nav-overlay" id="nav-overlay" aria-hidden="true">
+        <div class="nav-overlay-backdrop" data-dismiss="nav"></div>
+        <div id="auth-status">
+          <a href="index.html">Map</a>
+          <a href="challenges.html">Challenges</a>
+          <a href="create.html" id="create-link">Create</a>
+          <a href="my-routes.html" id="my-routes-link" class="hidden">My courses</a>
+          <a href="my-times.html" id="my-times-link" class="hidden">My times</a>
+          <a href="import.html" id="import-link">Import</a>
+          <a href="submit.html" id="submit-link">Submit</a>
+          <a href="about.html">About</a>
+          <a href="/oauth/authorize" id="sign-in-link" class="hidden">Sign in with intervals.icu</a>
+          <span id="user-info" class="hidden"></span>
+          <a href="/oauth/logout" id="sign-out-link" class="hidden">Sign out</a>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <div class="builder">
+    <aside class="builder-panel" aria-label="Course builder">
+      <h2>Create a course</h2>
+      <div id="signin-prompt" class="builder-signin hidden" role="note">
+        <strong>Sign in to save courses.</strong>
+        You can try the builder now, but saving needs an intervals.icu sign-in.
+        <a href="/oauth/authorize" id="signin-prompt-link">Sign in with intervals.icu</a>
+      </div>
+
+      <fieldset class="builder-modes">
+        <legend>How do you want to make it?</legend>
+        <label><input type="radio" name="mode" value="finish" checked /> Start and finish</label>
+        <label><input type="radio" name="mode" value="length" /> Start and length</label>
+        <label><input type="radio" name="mode" value="oab" /> Out and back</label>
+      </fieldset>
+
+      <div id="length-controls" class="builder-length hidden">
+        <label for="length-preset">Length</label>
+        <div class="builder-row">
+          <select id="length-preset">
+            <option value="500">500 m</option>
+            <option value="1000">1 km</option>
+            <option value="2000" selected>2 km</option>
+            <option value="5000">5 km</option>
+            <option value="6000">6 km</option>
+            <option value="10000">10 km</option>
+            <option value="custom">Custom…</option>
+          </select>
+          <input type="number" id="length-custom" class="hidden" min="100" max="25000" step="50" value="3000" aria-label="Custom length in metres" />
+        </div>
+        <label for="direction">Direction</label>
+        <select id="direction">
+          <option value="upstream">Upstream</option>
+          <option value="downstream">Downstream</option>
+          <option value="N">North</option>
+          <option value="NE">North-east</option>
+          <option value="E">East</option>
+          <option value="SE">South-east</option>
+          <option value="S">South</option>
+          <option value="SW">South-west</option>
+          <option value="W">West</option>
+          <option value="NW">North-west</option>
+        </select>
+        <p id="flow-hint" class="builder-hint"></p>
+      </div>
+
+      <p id="step-hint" class="builder-step">Click the map on the water to place the start.</p>
+
+      <div class="builder-row builder-tools">
+        <button type="button" id="via-btn" class="btn btn-secondary" aria-pressed="false" title="Click the map to add a point the line must pass through">Add via-point</button>
+        <button type="button" id="retrace-btn" class="btn btn-secondary">Re-trace</button>
+        <button type="button" id="clear-btn" class="btn btn-secondary">Clear</button>
+      </div>
+
+      <div id="status" class="builder-status" role="status" aria-live="polite"></div>
+
+      <section id="review" class="builder-review hidden" aria-label="Review">
+        <dl class="builder-summary">
+          <dt>Length</dt><dd id="sum-length">—</dd>
+          <dt>Gates</dt><dd id="sum-gates">—</dd>
+          <dt>Start</dt><dd id="sum-snap">—</dd>
+        </dl>
+        <ul id="errors" class="builder-msgs builder-errors"></ul>
+        <ul id="warnings" class="builder-msgs builder-warnings"></ul>
+        <p id="bridges" class="builder-bridges hidden"></p>
+
+        <label for="course-name">Name</label>
+        <input type="text" id="course-name" maxlength="120" placeholder="e.g. Boathouse to the bridge, 2 km" />
+        <label for="course-notes">Notes (optional)</label>
+        <textarea id="course-notes" rows="3" maxlength="2000"></textarea>
+        <label for="course-country">Country</label>
+        <select id="course-country"></select>
+        <label for="visibility">Who can see it</label>
+        <select id="visibility">
+          <option value="private">Only me</option>
+          <option value="link">Anyone with the link</option>
+        </select>
+        <div class="builder-row">
+          <button type="button" id="save-btn" class="btn" disabled>Save course</button>
+        </div>
+        <div class="builder-row builder-downloads">
+          <span>Download:</span>
+          <button type="button" class="btn btn-secondary" data-download="json">JSON</button>
+          <button type="button" class="btn btn-secondary" data-download="kml">KML</button>
+          <button type="button" class="btn btn-secondary" data-download="gpx">GPX</button>
+        </div>
+        <div id="save-result" class="builder-result hidden"></div>
+      </section>
+
+      <p class="builder-credit">Water from OpenStreetMap (© OpenStreetMap contributors, ODbL). Courses built from it stay under ODbL, like the course library.</p>
+    </aside>
+    <main class="builder-map"><div id="map"></div></main>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="api-config.js"></script>
+  <script src="route-geometry.js"></script>
+  <script src="route-builder.js"></script>
+  <script src="nav.js"></script>
+</body>
+</html>

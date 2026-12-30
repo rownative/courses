@@ -1,0 +1,549 @@
+/**
+ * Route builder page (create.html): the map, the controls and saving.
+ * Geometry lives in route-geometry.js (RouteGeometry); this file is wiring only.
+ */
+(function () {
+  "use strict";
+
+  const G = window.RouteGeometry;
+  const API_BASE = (typeof window.ROWNATIVE_API !== "undefined" && window.ROWNATIVE_API) ? window.ROWNATIVE_API : "/api";
+  const OVERPASS_URLS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
+  const LAST_VIEW_KEY = "rownative-builder-view";
+
+  const $ = (id) => document.getElementById(id);
+  const els = {
+    status: $("status"), step: $("step-hint"), review: $("review"),
+    sumLength: $("sum-length"), sumGates: $("sum-gates"), sumSnap: $("sum-snap"),
+    errors: $("errors"), warnings: $("warnings"), bridges: $("bridges"),
+    name: $("course-name"), notes: $("course-notes"), country: $("course-country"), visibility: $("visibility"),
+    save: $("save-btn"), saveResult: $("save-result"),
+    lengthControls: $("length-controls"), lengthPreset: $("length-preset"), lengthCustom: $("length-custom"),
+    direction: $("direction"), flowHint: $("flow-hint"),
+    via: $("via-btn"), retrace: $("retrace-btn"), clear: $("clear-btn"),
+    signinPrompt: $("signin-prompt"),
+  };
+
+  const state = {
+    signedIn: false,
+    editingId: null,
+    mode: "finish",
+    start: null, finish: null, vias: [],
+    snapNote: "",
+    features: null, grid: null, waterBbox: null,
+    course: null, check: null, outWarnings: [],
+    viaMode: false,
+    countries: [], index: [],
+  };
+
+  // ── Map ──────────────────────────────────────────────────────────────────────
+  const map = L.map("map", { zoomControl: true });
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    attribution: '© <a href="https://www.openstreetmap.org/copyright" rel="noopener">OpenStreetMap</a> contributors',
+    maxZoom: 19,
+  }).addTo(map);
+  const waterLayer = L.layerGroup().addTo(map);
+  const courseLayer = L.layerGroup().addTo(map);
+  const markerLayer = L.layerGroup().addTo(map);
+
+  function restoreView() {
+    try {
+      const v = JSON.parse(localStorage.getItem(LAST_VIEW_KEY) || "null");
+      if (v && Number.isFinite(v.lat) && Number.isFinite(v.lon)) { map.setView([v.lat, v.lon], v.z || 14); return; }
+    } catch (e) { /* ignore */ }
+    map.setView([51.5, -0.12], 5);
+  }
+  map.on("moveend", () => {
+    const c = map.getCenter();
+    try { localStorage.setItem(LAST_VIEW_KEY, JSON.stringify({ lat: c.lat, lon: c.lng, z: map.getZoom() })); } catch (e) { /* ignore */ }
+  });
+
+  const pin = (cls, label) => L.divIcon({ className: "", html: `<div class="builder-pin ${cls}">${label || ""}</div>`, iconSize: [22, 22], iconAnchor: [11, 11] });
+
+  // ── Status helpers ───────────────────────────────────────────────────────────
+  function setStatus(text, busy) {
+    els.status.textContent = text || "";
+    els.status.classList.toggle("busy", !!busy);
+  }
+
+  function setList(ul, items) {
+    ul.textContent = "";
+    for (const t of items) {
+      const li = document.createElement("li");
+      li.textContent = t;
+      ul.appendChild(li);
+    }
+  }
+
+  const fmtLen = (m) => (m >= 1000 ? `${(m / 1000).toFixed(m >= 10000 ? 1 : 2)} km` : `${Math.round(m)} m`);
+
+  function requestedLength() {
+    if (els.lengthPreset.value === "custom") return Math.max(100, Math.min(25000, Number(els.lengthCustom.value) || 0));
+    return Number(els.lengthPreset.value);
+  }
+
+  function updateStepHint() {
+    let t;
+    if (!state.start) t = "Click the map on the water to place the start.";
+    else if (state.viaMode) t = "Click the map to add a via-point. Drag any marker to move it.";
+    else if (state.mode === "finish" && !state.finish) t = "Click the finish.";
+    else if (state.mode === "finish") t = "Click again to move the finish, or drag the markers.";
+    else t = "Change the length or direction, or drag the start.";
+    els.step.textContent = t;
+  }
+
+  // ── OpenStreetMap water ──────────────────────────────────────────────────────
+  async function fetchOverpass(bbox) {
+    const body = "data=" + encodeURIComponent(G.buildOverpassQuery(bbox));
+    let lastErr = null;
+    for (const url of OVERPASS_URLS) {
+      try {
+        const res = await fetch(url, { method: "POST", body, headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        if (json.remark && /timed out|runtime error/i.test(json.remark)) throw new Error(json.remark);
+        return json;
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    throw new Error(`Could not load water from OpenStreetMap (${lastErr && lastErr.message}). Try again in a minute.`);
+  }
+
+  /** Make sure the water grid covers every point with marginM around them. */
+  async function ensureWater(points, marginM) {
+    const need = G.bboxAround(points, marginM);
+    if (state.waterBbox && G.bboxContains(state.waterBbox, need)) return;
+    const grow = G.bboxAround(points, marginM * 1.3);
+    setStatus("Loading water from OpenStreetMap…", true);
+    const json = await fetchOverpass(grow);
+    setStatus("Mapping rowable water…", true);
+    await new Promise((r) => setTimeout(r, 0));
+    state.features = G.parseOverpass(json);
+    state.grid = G.createWaterGrid(state.features, grow);
+    state.waterBbox = grow;
+    drawWater();
+    if (!state.features.areas.length && !state.features.lines.length) {
+      throw new Error("OpenStreetMap has no rivers, canals or lakes mapped here.");
+    }
+  }
+
+  /** Paint the grid: blue where a single scull fits, orange where the water is too narrow. */
+  function drawWater() {
+    waterLayer.clearLayers();
+    const g = state.grid;
+    if (!g) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = g.cols;
+    canvas.height = g.rows;
+    const ctx = canvas.getContext("2d");
+    const img = ctx.createImageData(g.cols, g.rows);
+    const d = img.data;
+    for (let i = 0; i < g.cols * g.rows; i++) {
+      if (!g.water[i]) continue;
+      const o = i * 4;
+      if (g.blocked[i]) { d[o] = 200; d[o + 1] = 30; d[o + 2] = 30; d[o + 3] = 200; }
+      else if (g.clear[i] < G.MIN_WATER_WIDTH_M / 2) { d[o] = 235; d[o + 1] = 140; d[o + 2] = 0; d[o + 3] = 150; }
+      else { d[o] = 0; d[o + 1] = 120; d[o + 2] = 220; d[o + 3] = 70; }
+    }
+    ctx.putImageData(img, 0, 0);
+    const b = g.bbox;
+    L.imageOverlay(canvas.toDataURL(), [[b.south, b.west], [b.north, b.east]], { opacity: 1, interactive: false, className: "builder-water" }).addTo(waterLayer);
+  }
+
+  // ── Tracing ──────────────────────────────────────────────────────────────────
+  function snap(p, label) {
+    const s = G.snapToWater(state.grid, p);
+    if (!s) throw new Error(`The ${label} is not on rowable water: there is no water at least ${G.MIN_WATER_WIDTH_M} m wide within ${G.MAX_SNAP_M} m.`);
+    return s;
+  }
+
+  function placeName(p) {
+    return state.features ? G.describePlace(state.features, p).replace(/ \([-0-9., ]+\)$/, "") : "";
+  }
+
+  let traceSeq = 0;
+  async function retrace() {
+    const seq = ++traceSeq;
+    state.course = null;
+    state.check = null;
+    courseLayer.clearLayers();
+    els.saveResult.classList.add("hidden");
+    drawMarkers();
+    updateStepHint();
+    if (!state.start || (state.mode === "finish" && !state.finish)) {
+      els.review.classList.add("hidden");
+      setStatus("");
+      return;
+    }
+    try {
+      const L0 = requestedLength();
+      let pts;
+      if (state.mode === "finish") {
+        pts = [state.start].concat(state.vias, [state.finish]);
+        await ensureWater(pts, 1500);
+      } else {
+        const reach = state.mode === "oab" ? L0 / 2 : L0;
+        await ensureWater([state.start].concat(state.vias), Math.min(20000, reach * 0.75 + 1000));
+      }
+      if (seq !== traceSeq) return;
+      setStatus("Tracing the line along the water…", true);
+      await new Promise((r) => setTimeout(r, 0));
+
+      const s0 = snap(state.start, "start");
+      if (s0.distM > 0.5) state.start = s0.point;
+      state.snapNote = s0.distM > 0.5 ? `snapped ${Math.round(s0.distM)} m onto the water` : "on the water";
+      const where = placeName(state.start);
+      if (where) state.snapNote += ` (${where})`;
+      const flow = G.flowDirectionAt(state.features, state.start);
+      els.flowHint.textContent = flow ? `Downstream here follows ${flow.name || "the mapped waterway"}.` : "No mapped river flows past the start: pick a compass direction.";
+
+      const meta = { name: els.name.value.trim(), notes: els.notes.value.trim(), country: els.country.value };
+      let res, traced, opts = {};
+      state.outWarnings = [];
+      if (state.mode === "finish") {
+        const vias = state.vias.map((v, i) => snap(v, `via-point ${i + 1}`).point);
+        const fin = snap(state.finish, "finish");
+        state.finish = fin.point;
+        traced = G.tracePoints(state.grid, state.features, [state.start].concat(vias, [state.finish]));
+        if (!traced.ok) throw new Error(traced.error);
+        res = G.buildCourse(state.grid, traced.path, meta);
+      } else if (state.mode === "length") {
+        traced = G.traceLength(state.grid, state.features, state.start, L0, els.direction.value);
+        if (!traced.ok) throw new Error(traced.error);
+        res = G.buildCourse(state.grid, traced.path, meta);
+      } else {
+        const out = G.traceLength(state.grid, state.features, state.start, L0 / 2 + 60, els.direction.value);
+        if (!out.ok) throw new Error(out.error.replace(/Try \d+ m, or an out-and-back\./, "Try a shorter out-and-back."));
+        res = G.buildOutAndBack(state.grid, state.features, out.path, L0, meta);
+        if (!res.ok) throw new Error(res.error);
+        state.outWarnings = res.warnings;
+        state.turnPoint = res.turnPoint;
+        opts = { skipNear: [{ point: res.turnPoint, radius: G.STAKE_RADIUS_M * 3 }] };
+      }
+      if (seq !== traceSeq) return;
+      state.course = res.course;
+      state.check = G.checkRoute(state.grid, state.features, res.course, opts);
+      if (state.mode === "length" || state.mode === "oab") {
+        const got = state.check.lengthM;
+        if (Math.abs(got - L0) > Math.max(10, L0 * 0.01)) state.check.errors.push(`The traced length is ${Math.round(got)} m, not the ${L0} m you asked for.`);
+      }
+      setStatus("");
+      showReview();
+      drawCourse();
+    } catch (e) {
+      if (seq !== traceSeq) return;
+      setStatus("");
+      els.review.classList.remove("hidden");
+      els.sumLength.textContent = "—";
+      els.sumGates.textContent = "—";
+      els.sumSnap.textContent = state.snapNote || "—";
+      setList(els.errors, [e.message || String(e)]);
+      setList(els.warnings, []);
+      els.bridges.classList.add("hidden");
+      updateSave();
+    }
+  }
+
+  function showReview() {
+    const c = state.course, chk = state.check;
+    els.review.classList.remove("hidden");
+    els.sumLength.textContent = `${fmtLen(chk.lengthM)} traced · ${fmtLen(c.distance_m)} gate to gate`;
+    els.sumGates.textContent = `${c.polygons.length} (Start, ${Math.max(0, c.polygons.length - 2)} gates, Finish)`;
+    els.sumSnap.textContent = state.snapNote;
+    setList(els.errors, chk.errors);
+    setList(els.warnings, state.outWarnings.concat(chk.warnings));
+    if (chk.bridges.length) {
+      els.bridges.textContent = `Bridges on the way: ${chk.bridges.join(", ")}. They are listed in the notes.`;
+      els.bridges.classList.remove("hidden");
+    } else {
+      els.bridges.classList.add("hidden");
+    }
+    if (!els.name.value.trim()) {
+      const where = placeName(state.start);
+      const kind = state.mode === "oab" ? " out and back" : "";
+      els.name.value = `${where ? where + " " : ""}${fmtLen(chk.lengthM)}${kind}`.trim();
+    }
+    if (!els.country.value) guessCountry(state.start);
+    updateSave();
+  }
+
+  function drawMarkers() {
+    markerLayer.clearLayers();
+    const add = (p, cls, label, onMove) => {
+      const m = L.marker([p.lat, p.lon], { icon: pin(cls, label), draggable: true, keyboard: true, title: cls }).addTo(markerLayer);
+      m.on("dragend", () => { const ll = m.getLatLng(); onMove({ lat: ll.lat, lon: ll.lng }); retrace(); });
+      return m;
+    };
+    if (state.start) add(state.start, "start", "S", (p) => { state.start = p; });
+    state.vias.forEach((v, i) => add(v, "via", "", (p) => { state.vias[i] = p; }).on("contextmenu", () => { state.vias.splice(i, 1); retrace(); }));
+    if (state.mode === "finish" && state.finish) add(state.finish, "finish", "F", (p) => { state.finish = p; });
+  }
+
+  function drawCourse() {
+    courseLayer.clearLayers();
+    const c = state.course;
+    if (!c) return;
+    const bad = state.check && state.check.errors.length;
+    for (const poly of c.polygons) {
+      const isEnd = poly.order === 0 || poly.order === c.polygons.length - 1;
+      L.polygon(poly.points.map((p) => [p.lat, p.lon]), {
+        color: isEnd ? (poly.order === 0 ? "#1b8a3a" : "#b3261e") : "#0a7",
+        weight: 2, fillOpacity: 0.35, interactive: true,
+      }).bindTooltip(poly.name).addTo(courseLayer);
+    }
+    L.polyline(c.path.map((p) => [p.lat, p.lon]), { color: bad ? "#c33" : "#0b3d91", weight: 4, opacity: 0.9 }).addTo(courseLayer);
+    if (state.mode === "oab" && state.turnPoint) {
+      L.marker([state.turnPoint.lat, state.turnPoint.lon], { icon: pin("turn", "T"), interactive: false }).addTo(courseLayer);
+    }
+    const end = c.path[c.path.length - 1];
+    if (state.mode === "length") L.marker([end.lat, end.lon], { icon: pin("finish", "F"), interactive: false }).addTo(courseLayer);
+    const b = L.latLngBounds(c.path.map((p) => [p.lat, p.lon]));
+    if (!map.getBounds().contains(b)) map.fitBounds(b.pad(0.15));
+  }
+
+  // ── Save, downloads, country ─────────────────────────────────────────────────
+  function canSave() {
+    return state.signedIn && state.course && state.check && !state.check.errors.length && els.name.value.trim() && els.country.value;
+  }
+
+  function updateSave() {
+    els.save.disabled = !canSave();
+    els.save.title = !state.signedIn ? "Sign in with intervals.icu to save" : "";
+  }
+
+  function currentCourse() {
+    const c = JSON.parse(JSON.stringify(state.course));
+    c.name = els.name.value.trim() || c.name;
+    c.country = els.country.value;
+    let notes = els.notes.value.trim();
+    if (state.check && state.check.bridges.length && !/Bridges:/.test(notes)) {
+      notes = (notes ? notes + "\n" : "") + `Bridges: ${state.check.bridges.join(", ")}.`;
+    }
+    if (notes) c.notes = notes; else delete c.notes;
+    return c;
+  }
+
+  function builderParams() {
+    return {
+      mode: state.mode,
+      start: state.start,
+      finish: state.mode === "finish" ? state.finish : null,
+      vias: state.vias,
+      lengthM: state.mode === "finish" ? null : requestedLength(),
+      direction: state.mode === "finish" ? null : els.direction.value,
+    };
+  }
+
+  function download(kind) {
+    if (!state.course) return;
+    const c = currentCourse();
+    const safe = (c.name || "course").replace(/[^A-Za-z0-9_-]+/g, "_").slice(0, 60);
+    const body = kind === "json" ? JSON.stringify(c, null, 2) + "\n" : kind === "kml" ? G.courseToKml(c) : G.courseToGpx(c);
+    const type = kind === "json" ? "application/json" : kind === "kml" ? "application/vnd.google-earth.kml+xml" : "application/gpx+xml";
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([body], { type }));
+    a.download = `${safe}.${kind}`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+
+  function showSaveResult(nodes, isError) {
+    els.saveResult.textContent = "";
+    nodes.forEach((n) => els.saveResult.appendChild(typeof n === "string" ? document.createTextNode(n) : n));
+    els.saveResult.classList.toggle("error", !!isError);
+    els.saveResult.classList.remove("hidden");
+  }
+
+  function link(href, text) {
+    const a = document.createElement("a");
+    a.href = window.rownativeAppendToHref ? window.rownativeAppendToHref(href) : href;
+    a.textContent = text;
+    return a;
+  }
+
+  async function save() {
+    if (!canSave()) return;
+    els.save.disabled = true;
+    const payload = { course: currentCourse(), visibility: els.visibility.value, params: builderParams() };
+    const url = state.editingId ? `${API_BASE}/me/routes/${encodeURIComponent(state.editingId)}` : `${API_BASE}/me/routes`;
+    try {
+      const res = await fetch(url, {
+        method: state.editingId ? "PUT" : "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) { showSaveResult(["Your sign-in has expired. ", link("/oauth/authorize", "Sign in again"), "."], true); return; }
+      if (!res.ok) { showSaveResult([`Not saved: ${data.error || res.statusText}`], true); return; }
+      state.editingId = data.route.id;
+      history.replaceState(null, "", window.rownativeAppendToHref ? window.rownativeAppendToHref(`create.html?id=${encodeURIComponent(data.route.id)}`) : `create.html?id=${encodeURIComponent(data.route.id)}`);
+      const parts = [`Saved as ${data.route.course.name} (${fmtLen(data.route.course.distance_m)}). `, link("my-routes.html", "Open My courses"), " to share it, download it or submit it to the library."];
+      showSaveResult(parts, false);
+    } catch (e) {
+      showSaveResult([`Not saved: ${e.message || "network error"}`], true);
+    } finally {
+      updateSave();
+    }
+  }
+
+  async function loadCountries() {
+    try {
+      const res = await fetch("./index.json");
+      const idx = await res.json();
+      state.index = Array.isArray(idx) ? idx : (idx.courses || []);
+    } catch (e) {
+      state.index = [];
+    }
+    const set = new Set(state.index.map((c) => c.country).filter(Boolean));
+    state.countries = Array.from(set).sort((a, b) => a.localeCompare(b));
+    els.country.textContent = "";
+    const blank = document.createElement("option");
+    blank.value = "";
+    blank.textContent = "Choose a country…";
+    els.country.appendChild(blank);
+    for (const c of state.countries) {
+      const o = document.createElement("option");
+      o.value = c;
+      o.textContent = c;
+      els.country.appendChild(o);
+    }
+    const other = document.createElement("option");
+    other.value = "__other";
+    other.textContent = "Other…";
+    els.country.appendChild(other);
+  }
+
+  /** Guess from the nearest library course (within 100 km); the rower can change it. */
+  function guessCountry(p) {
+    let best = null, bd = 100000;
+    for (const c of state.index) {
+      if (!Number.isFinite(c.center_lat) || !c.country) continue;
+      const d = G.haversineM(p.lat, p.lon, c.center_lat, c.center_lon);
+      if (d < bd) { bd = d; best = c.country; }
+    }
+    if (best) els.country.value = best;
+  }
+
+  els.country.addEventListener("change", () => {
+    if (els.country.value !== "__other") { updateSave(); return; }
+    const v = (window.prompt("Country name or code") || "").trim();
+    if (v) {
+      const o = document.createElement("option");
+      o.value = v;
+      o.textContent = v;
+      els.country.insertBefore(o, els.country.lastChild);
+      els.country.value = v;
+    } else {
+      els.country.value = "";
+    }
+    updateSave();
+  });
+
+  // ── Auth ─────────────────────────────────────────────────────────────────────
+  async function checkAuth() {
+    let data = { athleteId: null };
+    try {
+      const res = await fetch(API_BASE + "/me", { credentials: "include" });
+      data = await res.json();
+    } catch (e) { /* treat as signed out */ }
+    state.signedIn = !!data.athleteId;
+    $("sign-in-link").classList.toggle("hidden", state.signedIn);
+    $("sign-out-link").classList.toggle("hidden", !state.signedIn);
+    $("user-info").classList.toggle("hidden", !state.signedIn);
+    $("user-info").textContent = state.signedIn ? "Signed in" : "";
+    $("my-routes-link").classList.toggle("hidden", !state.signedIn);
+    $("my-times-link").classList.toggle("hidden", !state.signedIn);
+    els.signinPrompt.classList.toggle("hidden", state.signedIn);
+    updateSave();
+    return state.signedIn;
+  }
+
+  async function loadForEdit(id) {
+    try {
+      const res = await fetch(`${API_BASE}/me/routes/${encodeURIComponent(id)}`, { credentials: "include" });
+      if (!res.ok) throw new Error(res.status === 404 ? "That course was not found among yours." : `HTTP ${res.status}`);
+      const { route } = await res.json();
+      state.editingId = route.id;
+      const p = route.params || {};
+      els.name.value = route.course.name || "";
+      els.notes.value = (route.course.notes || "").replace(/\n?Bridges: .*$/, "");
+      els.visibility.value = route.visibility === "link" ? "link" : "private";
+      if (route.course.country) {
+        if (![...els.country.options].some((o) => o.value === route.course.country)) {
+          const o = document.createElement("option");
+          o.value = o.textContent = route.course.country;
+          els.country.insertBefore(o, els.country.lastChild);
+        }
+        els.country.value = route.course.country;
+      }
+      const path = route.course.path || [];
+      state.mode = p.mode || "finish";
+      document.querySelector(`input[name="mode"][value="${state.mode}"]`).checked = true;
+      els.lengthControls.classList.toggle("hidden", state.mode === "finish");
+      state.start = p.start || path[0] || null;
+      state.finish = p.finish || path[path.length - 1] || null;
+      state.vias = p.vias || [];
+      if (p.lengthM) {
+        const opt = [...els.lengthPreset.options].find((o) => Number(o.value) === p.lengthM);
+        if (opt) els.lengthPreset.value = opt.value;
+        else { els.lengthPreset.value = "custom"; els.lengthCustom.value = p.lengthM; els.lengthCustom.classList.remove("hidden"); }
+      }
+      if (p.direction) els.direction.value = p.direction;
+      if (state.start) map.setView([state.start.lat, state.start.lon], 14);
+      retrace();
+    } catch (e) {
+      setStatus(`Could not open the course: ${e.message}`);
+    }
+  }
+
+  // ── Events ───────────────────────────────────────────────────────────────────
+  map.on("click", (e) => {
+    const p = { lat: e.latlng.lat, lon: e.latlng.lng };
+    if (!state.start) state.start = p;
+    else if (state.viaMode) state.vias.push(p);
+    else if (state.mode === "finish") state.finish = p;
+    else state.start = p;
+    retrace();
+  });
+
+  document.querySelectorAll('input[name="mode"]').forEach((r) => r.addEventListener("change", () => {
+    state.mode = r.value;
+    els.lengthControls.classList.toggle("hidden", state.mode === "finish");
+    retrace();
+  }));
+  els.lengthPreset.addEventListener("change", () => {
+    els.lengthCustom.classList.toggle("hidden", els.lengthPreset.value !== "custom");
+    retrace();
+  });
+  els.lengthCustom.addEventListener("change", retrace);
+  els.direction.addEventListener("change", retrace);
+  els.via.addEventListener("click", () => {
+    state.viaMode = !state.viaMode;
+    els.via.setAttribute("aria-pressed", String(state.viaMode));
+    map.getContainer().classList.toggle("via-mode", state.viaMode);
+    updateStepHint();
+  });
+  els.retrace.addEventListener("click", retrace);
+  els.clear.addEventListener("click", () => {
+    state.start = state.finish = null;
+    state.vias = [];
+    state.course = null;
+    els.name.value = "";
+    retrace();
+  });
+  els.name.addEventListener("input", updateSave);
+  els.save.addEventListener("click", save);
+  document.querySelectorAll("[data-download]").forEach((b) => b.addEventListener("click", () => download(b.dataset.download)));
+
+  // Test hook: lets the page's own tests read the built course without scraping the DOM.
+  window.rownativeRouteBuilder = { state, retrace, map };
+
+  restoreView();
+  updateStepHint();
+  Promise.all([checkAuth(), loadCountries()]).then(() => {
+    const id = new URLSearchParams(location.search).get("id");
+    if (id) loadForEdit(id);
+  });
+})();
