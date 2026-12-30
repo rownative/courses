@@ -623,6 +623,23 @@ test("narrow water: the line still follows the river's bends", () => {
   assert.deepEqual(plan.check.errors, []);
 });
 
+// ── Review: a mini gate squeezed between two others (courses#35, via-points on a lake) ──
+const gateWidthM = (q) => Math.max(...q.slice(0, 3).map((a, i) => { const b = q[i + 1]; return Math.hypot((a.lat - b.lat) / M_LAT, (a.lon - b.lon) / M_LON); }));
+
+test("via-points on a lake: a gate that doesn't fit is dropped, not shrunk to a mini gate", () => {
+  const lake = wideLake(300);
+  const vias = [ll(700, 200), ll(900, -200), ll(1100, 200), ll(1300, -200)];
+  const plan = G.planCourse(lake, { mode: "finish", start: ll(200, 0), finish: ll(2500, 0), vias }, { id: "r-zig", name: "Zig", country: "GB" });
+  assert.equal(plan.ok, true, plan.error);
+  assert.deepEqual(plan.check.errors, []);
+  const widths = plan.course.polygons.map((p) => gateWidthM(p.points));
+  const median = widths.slice().sort((a, b) => a - b)[widths.length >> 1];
+  assert.ok(Math.min(...widths) >= 0.8 * median, `gate widths: ${widths.map((w) => w.toFixed(0)).join(", ")}`);
+  // Dropping a gate must not cost the course its honest distance.
+  const traced = G.pathLengthM(plan.course.path);
+  assert.ok(Math.abs(plan.course.distance_m - traced) / traced < 0.01, `${plan.course.distance_m} vs ${traced}`);
+});
+
 // ── Review fixes: gate count (courses#35, worker refuses more than 300) ──────────
 /** A 30 m river meandering with amplitude ampM and wavelength waveM, xM long. */
 function meander(ampM, waveM, xM) {
