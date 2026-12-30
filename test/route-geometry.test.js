@@ -726,3 +726,24 @@ test("the page offers out and back round a turn point", () => {
   const js = fs.readFileSync(path.join(ROOT, "site", "route-builder.js"), "utf8");
   assert.match(js, /Click the turn point/);
 });
+
+test("the Finish has priority over a gate it would overlap, so a course with a via-point is not refused (#47)", () => {
+  // Two of the Brno positions the issue counted: the Finish used to be laid on top of the last gate.
+  const f = loadFixture("brno-reservoir.json");
+  const cases = [
+    { finish: { lat: 49.243949, lon: 16.501519 }, via: { lat: 49.247427, lon: 16.495162 } },
+    { finish: { lat: 49.241481, lon: 16.505335 }, via: { lat: 49.248666, lon: 16.494714 } },
+  ];
+  for (const c of cases) {
+    const r = G.planCourse(f, { mode: "finish", start: BRNO_START, finish: c.finish, vias: [c.via] }, { id: "r-47", name: "Brno", country: "Czechia" });
+    assert.equal(r.ok, true, r.error);
+    assert.deepEqual(r.check.errors, []);
+    const polys = r.course.polygons;
+    assert.equal(polys[polys.length - 1].name, "Finish");
+    assertLibraryClean(r.course);
+    // The line hooks back before this Finish (#48), so a gate laid again a little way back
+    // cuts a few metres off the hook: within 2 % here rather than AC5's 1 %.
+    const len = G.pathLengthM(r.course.path);
+    assert.ok(Math.abs(r.course.distance_m - len) <= len * 0.02, `distance_m ${r.course.distance_m} vs path ${len.toFixed(0)}`);
+  }
+});
