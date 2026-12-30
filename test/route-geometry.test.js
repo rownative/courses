@@ -597,3 +597,49 @@ test("narrow water: the line still follows the river's bends", () => {
   assert.equal(plan.ok, true, plan.error);
   assert.deepEqual(plan.check.errors, []);
 });
+
+// ── Review fixes: gate count (courses#35, worker refuses more than 300) ──────────
+/** A 30 m river meandering with amplitude ampM and wavelength waveM, xM long. */
+function meander(ampM, waveM, xM) {
+  const half = 15, yAt = (x) => ampM * Math.sin((2 * Math.PI * x) / waveM);
+  const c = [];
+  for (let x = 0; x <= xM; x += 10) {
+    const dy = ((ampM * 2 * Math.PI) / waveM) * Math.cos((2 * Math.PI * x) / waveM), n = Math.hypot(1, dy);
+    c.push({ x, y: yAt(x), nx: -dy / n, ny: 1 / n });
+  }
+  const left = c.map((p) => ll(p.x + p.nx * half, p.y + p.ny * half)), right = c.map((p) => ll(p.x - p.nx * half, p.y - p.ny * half)).reverse();
+  const f = G.parseOverpass({ elements: [{ type: "way", id: 1, tags: { natural: "water", name: "Meander" }, geometry: left.concat(right, [left[0]]) }] });
+  return { f, start: ll(100, yAt(100)), finish: ll(xM - 100, yAt(xM - 100)) };
+}
+
+test("a 15 km winding river stays under the worker's 300 gates, with an honest distance", () => {
+  // Laid out at the usual chord slack this course needs about 320 gates.
+  const { f, start, finish } = meander(100, 300, 9000);
+  const grid = G.createWaterGrid(f, G.bboxAround([start, finish], 400));
+  const plan = G.planCourse(f, { mode: "finish", start, finish, vias: [] }, { id: "r-meander", name: "Meander", country: "GB" }, { grid });
+  assert.equal(plan.ok, true, plan.error);
+  assert.ok(plan.check.lengthM > 15000, String(plan.check.lengthM));
+  assert.ok(plan.course.polygons.length <= G.MAX_GATES, `${plan.course.polygons.length} gates`);
+  assert.deepEqual(plan.check.errors, []);
+  assertHonestDistance(plan.course);
+});
+
+test("a river too winding for 300 honest gates is refused, and says why", () => {
+  const { f, start, finish } = meander(60, 160, 9000);
+  const grid = G.createWaterGrid(f, G.bboxAround([start, finish], 400));
+  const plan = G.planCourse(f, { mode: "finish", start, finish, vias: [] }, {}, { grid });
+  assert.ok(plan.check.errors.some((e) => /needs \d+ gates.*at most 300/.test(e)), plan.check.errors.join("; "));
+});
+
+test("a course that would need more than 300 gates is refused with a reason", () => {
+  const { f, start } = meander(60, 160, 9000);
+  const many = { path: [], polygons: [] };
+  for (let i = 0; i <= G.MAX_GATES; i++) {
+    const p = ll(100 + i * 25, 0);
+    many.polygons.push({ name: i === 0 ? "Start" : `Gate ${i}`, order: i, points: [ll(100 + i * 25, -5), ll(102 + i * 25, -5), ll(102 + i * 25, 5), ll(100 + i * 25, 5)] });
+    many.path.push(p);
+  }
+  void start;
+  const chk = G.checkRoute(G.createWaterGrid(f, G.bboxAround(many.path, 200)), f, many);
+  assert.ok(chk.errors.some((e) => /301 gates.*at most 300/.test(e)), chk.errors.join("; "));
+});

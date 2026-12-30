@@ -75,6 +75,10 @@
   const GATE_MIN_SPACING_M = 20;
   /** Allowed shortfall of the gate chord against the traced path between two gates. */
   const GATE_CHORD_SLACK = 0.002;
+  /** Thinning a winding course to MAX_GATES may shorten its gate-to-gate distance this much. */
+  const MAX_GATE_SHORTFALL = 0.008;
+  /** The worker stores at most this many polygons per course. */
+  const MAX_GATES = 300;
   const PATH_STEP_M = 15;
   const MAX_GRID_CELLS = 6000000;
   const MIN_CELL_M = 3;
@@ -1191,6 +1195,37 @@ out geom;`;
     return { stations, cum };
   }
 
+  /**
+   * gateStations, thinned to maxCount (default MAX_GATES) when a winding course needs more (the worker refuses
+   * more, courses#35): drop, one at a time, the gate whose loss shortens the gate-to-gate
+   * distance least, while the total shortfall stays under MAX_GATE_SHORTFALL of the line and
+   * no gap grows past maxSpacing.
+   */
+  function cappedStations(dense, endIndex, slack, maxSpacing, maxCount) {
+    const maxSp = maxSpacing == null ? GATE_MAX_SPACING_M : maxSpacing;
+    const cap = maxCount == null ? MAX_GATES : maxCount;
+    const { stations, cum } = gateStations(dense, endIndex, slack, maxSp);
+    if (stations.length <= cap) return stations;
+    const last = stations[stations.length - 1];
+    const shortfall = (a, b) => cum[b] - cum[a] - distLL(dense[a], dense[b]);
+    let total = 0;
+    for (let k = 1; k < stations.length; k++) total += shortfall(stations[k - 1], stations[k]);
+    const budget = MAX_GATE_SHORTFALL * cum[last];
+    const st = stations.slice();
+    while (st.length > cap) {
+      let best = -1, bestCost = Infinity;
+      for (let k = 1; k < st.length - 1; k++) {
+        if (cum[st[k + 1]] - cum[st[k - 1]] > maxSp) continue;
+        const cost = shortfall(st[k - 1], st[k + 1]) - shortfall(st[k - 1], st[k]) - shortfall(st[k], st[k + 1]);
+        if (cost < bestCost) { bestCost = cost; best = k; }
+      }
+      if (best < 0 || total + bestCost > budget) break;
+      total += bestCost;
+      st.splice(best, 1);
+    }
+    return st;
+  }
+
   function overlapsAny(quad, others) {
     for (const o of others) if (polygonsOverlap(quad, o)) return true;
     return false;
@@ -1234,7 +1269,7 @@ out geom;`;
    */
   function buildCourse(grid, path, meta) {
     const dense = densify(path, 5);
-    const { stations } = gateStations(dense);
+    const stations = cappedStations(dense);
     const polygons = [];
     const quads = [];
     const problems = [];
@@ -1329,7 +1364,8 @@ out geom;`;
 
     // Gates: half-width gates on each lane at the same stations, never touching the centre line.
     // Lanes wander more than the centre line, so gates sit closer together than one-way.
-    const { stations } = gateStations(dense, endIdx, GATE_CHORD_SLACK / 4, GATE_MAX_SPACING_M / 2);
+    // Two lane gates per station, plus the turn's five.
+    const stations = cappedStations(dense, endIdx, GATE_CHORD_SLACK / 4, GATE_MAX_SPACING_M / 2, Math.floor((MAX_GATES - 5) / 2));
     // Lane gates stop short of the turn point by half a gate depth plus a margin: past it
     // the stake turn has gates of its own.
     const turnClear = GATE_DEPTH_M / 2 + 4;
@@ -1634,6 +1670,9 @@ out geom;`;
       const tag = t.boat === "no" ? "boat=no" : t.access === "no" ? "access=no" : t.landuse === "military" ? "landuse=military" : "leisure=nature_reserve";
       warnings.push(`Part of the line is in restricted water${r.name ? ` (${r.name})` : ""}: OSM tags it ${tag}. Check local rules before rowing it.`);
     }
+    if (polys.length > MAX_GATES) {
+      errors.push(`The course needs ${polys.length} gates to follow its bends; a course can have at most ${MAX_GATES}. Make it shorter or pick straighter water.`);
+    }
     const v = validateCourse(course);
     if (!v.ok) errors.push(`Course file check: ${v.error}`);
     else v.warnings.forEach((w) => errors.push(`Course file check: ${w}`));
@@ -1755,7 +1794,7 @@ ${trkpts.join("\n")}
 
   return {
     // limits
-    MIN_COURSE_LENGTH_M, MAX_COURSE_LENGTH_M, MIN_WATER_WIDTH_M, MAX_SNAP_M, STAKE_RADIUS_M, COMPASS,
+    MIN_COURSE_LENGTH_M, MAX_COURSE_LENGTH_M, MIN_WATER_WIDTH_M, MAX_SNAP_M, STAKE_RADIUS_M, MAX_GATES, COMPASS,
     // validator port
     validateCourse, courseWarnings, polygonChainLengthM, haversineM, pathLengthM, pathMinDistanceM, polygonsOverlap,
     // OSM + raster
