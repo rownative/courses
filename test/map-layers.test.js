@@ -21,8 +21,10 @@ test("the Create map and the course map both use it", () => {
   assert.match(read("index.html"), /<script src="map-layers\.js"><\/script>[\s\S]*<script src="app\.js">/);
   assert.match(read("route-builder.js"), /RownativeMapLayers\.add\(map/);
   assert.match(read("app.js"), /RownativeMapLayers\.add\(map/);
-  assert.doesNotMatch(read("route-builder.js"), /L\.tileLayer\(/, "no tile layers of its own");
-  assert.doesNotMatch(read("app.js"), /L\.tileLayer\(/, "no tile layers of its own");
+  // Neither page builds the base maps or sea marks itself any more (the small session-check
+  // map in app.js keeps its plain OpenStreetMap layer).
+  for (const f of ["route-builder.js", "app.js"]) assert.doesNotMatch(read(f), /openseamap|World_Imagery/, f);
+  assert.doesNotMatch(read("route-builder.js"), /L\.tileLayer\(/);
 });
 
 test("high contrast restyles the builder's gates and line", () => {

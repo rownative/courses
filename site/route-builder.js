@@ -40,10 +40,8 @@
 
   // ── Map ──────────────────────────────────────────────────────────────────────
   const map = L.map("map", { zoomControl: true });
-  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    attribution: '© <a href="https://www.openstreetmap.org/copyright" rel="noopener">OpenStreetMap</a> contributors',
-    maxZoom: 19,
-  }).addTo(map);
+  // Base map, satellite, sea marks and High contrast, as on the course map (map-layers.js).
+  const layers = window.RownativeMapLayers.add(map, { onHighContrast: () => drawCourse() });
   const waterLayer = L.layerGroup().addTo(map);
   const courseLayer = L.layerGroup().addTo(map);
   const markerLayer = L.layerGroup().addTo(map);
@@ -290,14 +288,18 @@
     const c = state.course;
     if (!c) return;
     const bad = state.check && state.check.errors.length;
+    // High contrast: bolder gates and line that stand out on satellite or a muted base map.
+    const hc = layers.highContrast;
     for (const poly of c.polygons) {
       const isEnd = poly.order === 0 || poly.order === c.polygons.length - 1;
+      const gateColour = hc ? "#e65c00" : "#0a7";
       L.polygon(poly.points.map((p) => [p.lat, p.lon]), {
-        color: isEnd ? (poly.order === 0 ? "#1b8a3a" : "#b3261e") : "#0a7",
-        weight: 2, fillOpacity: 0.35, interactive: true,
+        color: isEnd ? (poly.order === 0 ? "#1b8a3a" : "#b3261e") : gateColour,
+        weight: hc ? 4 : 2, fillOpacity: hc ? 0.45 : 0.35, interactive: true,
       }).bindTooltip(escapeHtml(poly.name)).addTo(courseLayer);
     }
-    L.polyline(c.path.map((p) => [p.lat, p.lon]), { color: bad ? "#c33" : "#0b3d91", weight: 4, opacity: 0.9 }).addTo(courseLayer);
+    const lineColour = bad ? "#c33" : hc ? "#ffd400" : "#0b3d91";
+    L.polyline(c.path.map((p) => [p.lat, p.lon]), { color: lineColour, weight: hc ? 6 : 4, opacity: 0.9 }).addTo(courseLayer);
     if (state.mode === "oab" && state.turnPoint) {
       L.marker([state.turnPoint.lat, state.turnPoint.lon], { icon: pin("turn", "T"), interactive: false }).addTo(courseLayer);
     }

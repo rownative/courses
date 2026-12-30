@@ -62,26 +62,6 @@
   let filterProvisional, filterEstablished, filterBuilt;
   let detailPanel, detailContent, detailClose;
   let loginBtn;
-  let highContrastCheckbox;
-  let baseLayerOsm;
-  let baseLayerSatellite;
-  let seaMarksLayer;
-
-  /** High contrast toggle lives in the Leaflet layers panel (same box as base map / seamarks). */
-  function appendHighContrastToLayersControl(layersCtrl) {
-    const container = layersCtrl.getContainer();
-    const section = container.querySelector("section.leaflet-control-layers-list");
-    if (!section) return;
-    const label = document.createElement("label");
-    label.className = "leaflet-control-layers-high-contrast";
-    const input = document.createElement("input");
-    input.type = "checkbox";
-    input.id = "high-contrast";
-    input.setAttribute("aria-label", "High contrast mode for course polygons");
-    label.appendChild(input);
-    label.appendChild(document.createTextNode(" High contrast"));
-    section.appendChild(label);
-  }
 
   function initMap() {
     if (typeof L === "undefined" || typeof L.map !== "function") {
@@ -91,70 +71,15 @@
     try {
     map = L.map("map").setView([30, 0], 2);
 
-    map.createPane('seamarksPane');
-    map.getPane('seamarksPane').style.zIndex = 450;
-
-    baseLayerOsm = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution:
-        '© <a href="https://www.openstreetmap.org/copyright" rel="noopener">OpenStreetMap</a>',
-      maxZoom: 19,
+    // Base map, satellite, sea marks and the High contrast switch (shared with create.html).
+    const layers = window.RownativeMapLayers.add(map, {
+      onHighContrast(on) {
+        highContrastMode = on;
+        renderMarkers(true);
+        refreshOpenCourseDetail();
+      },
     });
-
-    baseLayerSatellite = L.tileLayer(
-      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-      {
-        attribution:
-          "Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community",
-        maxZoom: 19,
-      }
-    );
-
-    seaMarksLayer = L.tileLayer("https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png", {
-      attribution: 'Sea marks © <a href="https://www.openseamap.org" rel="noopener">OpenSeaMap</a>',
-      opacity: 0.95,
-      minZoom: 9,
-      maxZoom: 18,
-      pane: 'seamarksPane',
-    });
-
-    const basePref = storageGet("rownative-map-base");
-    const useSatellite = basePref === "satellite";
-    if (useSatellite) {
-      baseLayerSatellite.addTo(map);
-    } else {
-      baseLayerOsm.addTo(map);
-    }
-
-    if (storageGet("rownative-map-seamarks") === "1") {
-      seaMarksLayer.addTo(map);
-    }
-
-    const layersCtrl = L.control
-      .layers(
-        { Map: baseLayerOsm, Satellite: baseLayerSatellite },
-        { "Sea marks (OpenSeaMap)": seaMarksLayer },
-        { collapsed: false, position: "bottomleft" }
-      )
-      .addTo(map);
-    appendHighContrastToLayersControl(layersCtrl);
-
-    map.on("baselayerchange", function (e) {
-      storageSet("rownative-map-base", e.name === "Satellite" ? "satellite" : "osm");
-    });
-    map.on("overlayadd", function (e) {
-      if (e.name === "Sea marks (OpenSeaMap)") {
-        storageSet("rownative-map-seamarks", "1");
-      }
-    });
-    map.on("overlayremove", function (e) {
-      if (e.name === "Sea marks (OpenSeaMap)") {
-        storageSet("rownative-map-seamarks", "0");
-      }
-    });
-
-    highContrastMode = storageGet("rownative-high-contrast") === "1";
-    const mapEl = document.getElementById("map");
-    if (mapEl) mapEl.classList.toggle("high-contrast", highContrastMode);
+    highContrastMode = layers.highContrast;
 
     markersLayer = L.featureGroup().addTo(map);
     markersLayer._clearLayers = markersLayer.clearLayers;
@@ -1175,19 +1100,6 @@
     if (filterProvisional) filterProvisional.addEventListener("change", runFilters);
     if (filterEstablished) filterEstablished.addEventListener("change", runFilters);
     if (filterBuilt) filterBuilt.addEventListener("change", runFilters);
-
-    highContrastCheckbox = document.getElementById("high-contrast");
-    if (highContrastCheckbox) {
-      highContrastCheckbox.checked = highContrastMode;
-      highContrastCheckbox.addEventListener("change", () => {
-        highContrastMode = highContrastCheckbox.checked;
-        storageSet("rownative-high-contrast", highContrastMode ? "1" : "0");
-        const mapEl = document.getElementById("map");
-        if (mapEl) mapEl.classList.toggle("high-contrast", highContrastMode);
-        renderMarkers(true);
-        refreshOpenCourseDetail();
-      });
-    }
 
     window.addEventListener("hashchange", onCourseHashChange);
 
