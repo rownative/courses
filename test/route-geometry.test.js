@@ -183,7 +183,8 @@ test("length mode says when the water ends first and offers the longest length",
   const grid = G.createWaterGrid(f, G.bboxAround([start], 3500));
   const r = G.traceLength(grid, f, start, 3000, "upstream");
   assert.equal(r.ok, false);
-  assert.ok(r.maxLengthM > 800 && r.maxLengthM < 1000, String(r.maxLengthM));
+  // About 1000 m of river lies upstream; the farthest water is a corner of its end.
+  assert.ok(r.maxLengthM > 800 && r.maxLengthM < 1020, String(r.maxLengthM));
   assert.match(r.error, /water ends after about \d+ m/);
 });
 
@@ -514,4 +515,85 @@ test("a coarse grid can't carry the line across a 5 m dam, wherever it sits", ()
     const plan = G.planCourse(f, { mode: "finish", start: pts[0], finish: pts[1], vias: [] }, {}, { grid: coarseGrid(f, pts) });
     assert.ok(refused(plan), `dam at ${x.toFixed(1)} m was crossed`);
   }
+});
+
+// ── Review fixes: line shape on wide water (courses#35) ──────────────────────────
+/**
+ * A lake 400 m wide: a 700 m straight arm, a bend through 120° (centre-line radius 500 m),
+ * another 700 m arm. Returns the parsed features and the centre line's two ends.
+ */
+function curvedLake() {
+  const half = 200, R = 500, arm = 700, turn = (120 * Math.PI) / 180;
+  const centre = [];
+  for (let s = 0; s <= arm; s += 50) centre.push({ x: s - arm, y: 0, nx: 0, ny: 1 });
+  for (let k = 0; k <= 24; k++) {
+    const a = (turn * k) / 24;
+    centre.push({ x: R * Math.sin(a), y: R - R * Math.cos(a), nx: -Math.sin(a), ny: Math.cos(a) });
+  }
+  const end = centre[centre.length - 1];
+  const dx = Math.cos(turn), dy = Math.sin(turn);
+  for (let s = 50; s <= arm; s += 50) centre.push({ x: end.x + dx * s, y: end.y + dy * s, nx: end.nx, ny: end.ny });
+  const left = centre.map((c) => ll(c.x + c.nx * half, c.y + c.ny * half));
+  const right = centre.map((c) => ll(c.x - c.nx * half, c.y - c.ny * half)).reverse();
+  const ring = left.concat(right, [left[0]]);
+  const f = G.parseOverpass({ elements: [{ type: "way", id: 1, tags: { natural: "water", water: "lake", name: "Curved Lake" }, geometry: ring }] });
+  const a = centre[1], b = centre[centre.length - 2];
+  return { f, start: ll(a.x, a.y), finish: ll(b.x, b.y) };
+}
+
+/** Straight legs of a path: runs between turns, where a turn is > 4° of heading change over 30 m. */
+function legsOf(path) {
+  const pts = G.resample(path, 5);
+  const heading = (p, q) => Math.atan2((q.lon - p.lon) / M_LON, (q.lat - p.lat) / M_LAT);
+  const legs = [];
+  let legStart = 0, i = 0;
+  while (i + 12 < pts.length) {
+    let d = heading(pts[i + 6], pts[i + 12]) - heading(pts[i], pts[i + 6]);
+    d = Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
+    if (d > (4 * Math.PI) / 180) {
+      legs.push(G.pathLengthM(pts.slice(legStart, i + 7)));
+      while (i + 12 < pts.length) {
+        let e = heading(pts[i + 6], pts[i + 12]) - heading(pts[i], pts[i + 6]);
+        e = Math.abs(Math.atan2(Math.sin(e), Math.cos(e)));
+        if (e <= (4 * Math.PI) / 180) break;
+        i++;
+      }
+      legStart = i + 6;
+    }
+    i++;
+  }
+  legs.push(G.pathLengthM(pts.slice(legStart)));
+  return legs.filter((m) => m > 0);
+}
+
+test("wide water: a few long straights with distinct turns, well off the banks", () => {
+  const { f, start, finish } = curvedLake();
+  const plan = G.planCourse(f, { mode: "finish", start, finish, vias: [] }, { id: "r-curve", name: "Curve", country: "GB" });
+  assert.equal(plan.ok, true, plan.error);
+  assert.deepEqual(plan.check.errors, []);
+  const legs = legsOf(plan.course.path);
+  // Three straights and two turns (the line before this review had four legs, two of 125 m).
+  assert.ok(legs.length <= 3, `legs: ${legs.map((m) => m.toFixed(0)).join(", ")}`);
+  assert.ok(legs.every((m) => m >= 120), `legs: ${legs.map((m) => m.toFixed(0)).join(", ")}`);
+  // At least 40 m from either bank all the way (the lake is 400 m wide).
+  const fine = G.createWaterGrid(f, G.bboxAround(plan.course.path, 300), { cellM: 3 });
+  const nearest = Math.min(...G.resample(plan.course.path, 5).map((p) => fine.clearanceAt(p)));
+  assert.ok(nearest >= 40, `passes ${nearest.toFixed(0)} m from a bank`);
+});
+
+test("wide water in start and length mode: the length is measured along the straightened line", () => {
+  const { f, start } = curvedLake();
+  const plan = G.planCourse(f, { mode: "length", start, vias: [], lengthM: 1800, direction: "E" }, { id: "r-curve-l", name: "Curve", country: "GB" });
+  assert.equal(plan.ok, true, plan.error);
+  assert.ok(Math.abs(G.pathLengthM(plan.course.path) - 1800) <= 18);
+  const legs = legsOf(plan.course.path);
+  assert.ok(legs.length <= 3, `legs: ${legs.map((m) => m.toFixed(0)).join(", ")}`);
+});
+
+test("narrow water: the line still follows the river's bends", () => {
+  const f = loadFixture("charles-river.json");
+  const start = { lat: 42.3528, lon: -71.1078 };
+  const plan = G.planCourse(f, { mode: "finish", start, finish: { lat: 42.3675, lon: -71.124 }, vias: [] }, { id: "r-ch", name: "Ch", country: "United States" });
+  assert.equal(plan.ok, true, plan.error);
+  assert.deepEqual(plan.check.errors, []);
 });

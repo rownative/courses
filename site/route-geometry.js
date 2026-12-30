@@ -40,6 +40,18 @@
   const MIN_CLEARANCE_M = MIN_WATER_WIDTH_M / 2;
   /** Banks closer than this (m) start to cost more, so the line keeps to the middle of rivers. */
   const CENTRE_PULL_M = 25;
+  /**
+   * Straights keep this far off the banks where there is room (courses#35), and 90% of the
+   * water's half-width where there isn't.
+   */
+  const BANK_CLEARANCE_M = 50;
+  const KEEP_CLEARANCE = 0.9;
+  /** Before string-pulling, the searched line moves up to this far towards the middle of the water. */
+  const CENTRE_CLIMB_M = 150;
+  /** Corners between straights are rounded over at most this distance either side. */
+  const CORNER_ROUND_M = 25;
+  /** String-pulling gives up on a straight after this many cells it can't see in a row. */
+  const SMOOTH_LOOKAHEAD_CELLS = 150;
   /** A start or finish further than this from rowable water is refused. */
   const MAX_SNAP_M = 150;
   const STAKE_RADIUS_M = 10;
@@ -809,44 +821,97 @@ out geom;`;
     return best ? `${best} (${at})` : at;
   }
 
-  /** Line-of-sight over the raster: every sample on a->b has clearance >= need. */
-  function clearLine(grid, a, b, need) {
+  /**
+   * Line-of-sight over the raster: every sample on a->b has clearance >= need (or, given
+   * needB, >= a need that ramps from need at a to needB at b) and no barrier.
+   */
+  function clearLine(grid, a, b, need, needB) {
     const pa = grid.toXY(a), pb = grid.toXY(b);
     const steps = Math.max(1, Math.ceil(Math.hypot(pb.x - pa.x, pb.y - pa.y) * 2));
+    const nb = needB == null ? need : needB;
     for (let s = 0; s <= steps; s++) {
       const x = pa.x + ((pb.x - pa.x) * s) / steps, y = pa.y + ((pb.y - pa.y) * s) / steps;
       const c = Math.floor(x), r = Math.floor(y);
       if (c < 0 || r < 0 || c >= grid.cols || r >= grid.rows) return false;
       const i = r * grid.cols + c;
-      if (grid.clear[i] < need || grid.blocked[i]) return false;
+      if (grid.clear[i] < need + ((nb - need) * s) / steps || grid.blocked[i]) return false;
     }
     return true;
   }
 
   /**
-   * Turn a staircase of cells into a rowable line: string-pull while the shortcut keeps the
-   * clearance the original route had (so bends are filleted a little inside, not cut across),
-   * round the corners, then resample every PATH_STEP_M.
+   * Turn a staircase of cells into a rowable line: as few straights as the water allows, each
+   * keeping the clearance the searched line had (up to CENTRE_PULL_M), joined by short
+   * rounded turns; then resample every PATH_STEP_M. On wide water that gives long straights
+   * and distinct turns; on a river the clearance it must keep makes the line follow the bends.
    */
   function smoothCells(grid, cells) {
-    const pts = cells.map((i) => grid.cellCentre(i));
-    if (pts.length < 3) return pts;
-    const need = cells.map((i) => Math.min(grid.clear[i], 15));
-    const out = [pts[0]];
+    if (cells.length < 3) return cells.map((i) => grid.cellCentre(i));
+    // Corners sit on the middle of the water, so straights between them can swing wide.
+    const mid = cells.map((c, k) => (k === 0 || k === cells.length - 1 ? c : climbToMiddle(grid, c)));
+    const pts = mid.map((i) => grid.cellCentre(i));
+    const need = mid.map((i) => Math.max(MIN_CLEARANCE_M, Math.min(grid.clear[i], BANK_CLEARANCE_M) * KEEP_CLEARANCE));
+    const corners = [pts[0]];
     let i = 0;
     while (i < pts.length - 1) {
-      let j = Math.min(pts.length - 1, i + 1);
-      let minNeed = need[j];
+      // Greedy furthest visible point: fewest straights. Stop looking once a long run of
+      // points can't be seen (the water has turned away).
+      let j = i + 1;
       for (let t = j + 1; t < pts.length; t++) {
-        minNeed = Math.min(minNeed, need[t]);
-        if (t - i > 400) break;
-        if (clearLine(grid, pts[i], pts[t], Math.max(MIN_CLEARANCE_M, minNeed * 0.8))) j = t;
-        else if (t - j > 20) break;
+        if (clearLine(grid, pts[i], pts[t], need[i], need[t])) j = t;
+        else if (t - j > SMOOTH_LOOKAHEAD_CELLS) break;
       }
-      out.push(pts[j]);
+      corners.push(pts[j]);
       i = j;
     }
-    return resampleOnWater(grid, chaikin(grid, out, 3), PATH_STEP_M);
+    return resampleOnWater(grid, roundCorners(grid, corners), PATH_STEP_M);
+  }
+
+  /** Walk uphill on clearance from cell i (towards the middle of the water), up to CENTRE_CLIMB_M. */
+  function climbToMiddle(grid, i) {
+    const { cols, rows, clear, blocked } = grid;
+    const maxSteps = Math.ceil(CENTRE_CLIMB_M / grid.S);
+    let cur = i;
+    for (let step = 0; step < maxSteps; step++) {
+      const c = cur % cols, r = (cur - c) / cols;
+      let best = cur;
+      for (const [dc, dr] of NEIGHBOURS) {
+        const nc = c + dc, nr = r + dr;
+        if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
+        const j = nr * cols + nc;
+        if (!blocked[j] && clear[j] > clear[best]) best = j;
+      }
+      if (best === cur) break;
+      cur = best;
+    }
+    return cur;
+  }
+
+  /** Round each corner of a polyline over up to CORNER_ROUND_M either side, where the water allows. */
+  function roundCorners(grid, pts) {
+    if (pts.length < 3) return pts;
+    const out = [pts[0]];
+    for (let i = 1; i < pts.length - 1; i++) {
+      const a = pts[i - 1], b = pts[i], c = pts[i + 1];
+      const ab = distLL(a, b), bc = distLL(b, c);
+      const d = Math.min(CORNER_ROUND_M, ab / 3, bc / 3);
+      const lerp = (p, q, f) => ({ lat: p.lat + (q.lat - p.lat) * f, lon: p.lon + (q.lon - p.lon) * f });
+      const p1 = lerp(b, a, d / ab), p2 = lerp(b, c, d / bc);
+      const arc = [];
+      for (let k = 0; k <= 6; k++) {
+        const u = k / 6;
+        // Quadratic Bezier p1 -> b -> p2.
+        arc.push({
+          lat: (1 - u) * (1 - u) * p1.lat + 2 * u * (1 - u) * b.lat + u * u * p2.lat,
+          lon: (1 - u) * (1 - u) * p1.lon + 2 * u * (1 - u) * b.lon + u * u * p2.lon,
+        });
+      }
+      let ok = d > 0.5;
+      for (let k = 1; ok && k < arc.length; k++) ok = clearLine(grid, arc[k - 1], arc[k], MIN_CLEARANCE_M);
+      if (ok) out.push(...arc); else out.push(b);
+    }
+    out.push(pts[pts.length - 1]);
+    return out;
   }
 
   /**
@@ -868,30 +933,6 @@ out geom;`;
       along = next;
     }
     return out;
-  }
-
-  function chaikin(grid, pts, iterations) {
-    let cur = pts;
-    for (let it = 0; it < iterations; it++) {
-      if (cur.length < 3) return cur;
-      const next = [cur[0]];
-      for (let i = 0; i < cur.length - 1; i++) {
-        const a = cur[i], b = cur[i + 1];
-        const q = { lat: 0.75 * a.lat + 0.25 * b.lat, lon: 0.75 * a.lon + 0.25 * b.lon };
-        const r = { lat: 0.25 * a.lat + 0.75 * b.lat, lon: 0.25 * a.lon + 0.75 * b.lon };
-        if (i > 0) next.push(q);
-        if (i < cur.length - 2) next.push(r);
-      }
-      next.push(cur[cur.length - 1]);
-      // Keep a corner where rounding it would leave rowable water.
-      let ok = true;
-      for (let i = 1; i < next.length; i++) {
-        if (!clearLine(grid, next[i - 1], next[i], MIN_CLEARANCE_M)) { ok = false; break; }
-      }
-      if (!ok) return cur;
-      cur = next;
-    }
-    return cur;
   }
 
   function resample(pts, step) {
