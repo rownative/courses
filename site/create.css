@@ -1,0 +1,330 @@
+/* Route builder (create.html) and My courses (my-routes.html) */
+
+.builder-body {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+.builder {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: 340px 1fr;
+  min-height: 0;
+}
+
+.builder-panel {
+  overflow-y: auto;
+  padding: 1rem;
+  background: #fff;
+  border-right: 1px solid #ddd;
+  font-size: 0.9rem;
+}
+
+.builder-panel h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.15rem;
+}
+
+.builder-map {
+  grid-area: auto; /* style.css gives every <main> grid-area: map */
+  position: relative;
+  min-height: 0;
+}
+
+.builder-map #map {
+  position: absolute;
+  inset: 0;
+  height: auto;
+  min-height: 0;
+}
+
+.builder-panel label {
+  display: block;
+  margin: 0.6rem 0 0.2rem;
+  font-weight: 600;
+}
+
+.builder-panel input[type="text"],
+.builder-panel input[type="number"],
+.builder-panel textarea,
+.builder-panel select {
+  width: 100%;
+  padding: 0.4rem;
+  border: 1px solid #bbb;
+  border-radius: 4px;
+  font: inherit;
+}
+
+.builder-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.builder-row select,
+.builder-row input {
+  flex: 1 1 8rem;
+}
+
+.builder-modes {
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  padding: 0.5rem 0.75rem;
+  margin: 0 0 0.5rem;
+}
+
+.builder-modes legend {
+  font-weight: 600;
+  padding: 0 0.25rem;
+}
+
+.builder-modes label {
+  display: block;
+  font-weight: normal;
+  margin: 0.2rem 0;
+}
+
+.builder-step {
+  margin: 0.75rem 0 0.25rem;
+  padding: 0.5rem 0.6rem;
+  background: #eef5f8;
+  border-left: 3px solid #1a3a4a;
+}
+
+.builder-hint {
+  margin: 0.25rem 0 0;
+  color: #555;
+  font-size: 0.8rem;
+}
+
+.builder-tools .btn {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.builder-tools .btn[aria-pressed="true"] {
+  background: #1a3a4a;
+}
+
+.builder-status {
+  min-height: 1.2em;
+  margin: 0.5rem 0;
+  color: #333;
+}
+
+.builder-status.busy::before {
+  content: "";
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  margin-right: 0.4em;
+  border: 2px solid #1a3a4a;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: builder-spin 0.8s linear infinite;
+  vertical-align: -0.1em;
+}
+
+@keyframes builder-spin {
+  to { transform: rotate(360deg); }
+}
+
+.builder-signin {
+  margin: 0 0 0.75rem;
+  padding: 0.6rem 0.75rem;
+  background: #fff6e0;
+  border: 1px solid #e8c770;
+  border-radius: 4px;
+  line-height: 1.4;
+}
+
+.builder-signin a {
+  display: inline-block;
+  margin-top: 0.3rem;
+  color: #1a3a4a;
+  font-weight: 600;
+}
+
+.builder-review {
+  border-top: 1px solid #ddd;
+  margin-top: 0.75rem;
+  padding-top: 0.5rem;
+}
+
+.builder-summary {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.15rem 0.75rem;
+  margin: 0 0 0.5rem;
+}
+
+.builder-summary dt {
+  font-weight: 600;
+}
+
+.builder-summary dd {
+  margin: 0;
+}
+
+.builder-msgs {
+  list-style: none;
+  margin: 0.25rem 0;
+  padding: 0;
+}
+
+.builder-msgs li {
+  margin: 0.25rem 0;
+  padding: 0.4rem 0.5rem;
+  border-radius: 4px;
+  line-height: 1.35;
+}
+
+.builder-errors li {
+  background: #fce8e8;
+  border-left: 3px solid #c33;
+}
+
+.builder-warnings li {
+  background: #fff6e0;
+  border-left: 3px solid #d9a400;
+}
+
+.builder-bridges {
+  margin: 0.25rem 0;
+  font-size: 0.85rem;
+  color: #444;
+}
+
+.builder-downloads {
+  margin-top: 0.5rem;
+}
+
+.builder-downloads .btn {
+  margin: 0;
+  padding: 0.3rem 0.6rem;
+  font-size: 0.8rem;
+}
+
+.builder-panel .btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.builder-result {
+  margin-top: 0.75rem;
+  padding: 0.6rem 0.75rem;
+  background: #e8f4e8;
+  border-radius: 4px;
+  line-height: 1.4;
+}
+
+.builder-result.error {
+  background: #fce8e8;
+}
+
+.builder-credit {
+  margin-top: 1rem;
+  font-size: 0.75rem;
+  color: #666;
+}
+
+/* Map markers */
+.builder-pin {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 3px solid #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  color: #fff;
+  font: bold 11px/16px sans-serif;
+  text-align: center;
+}
+
+.builder-pin.start { background: #1b8a3a; }
+.builder-pin.finish { background: #b3261e; }
+.builder-pin.via { background: #6b4fbb; width: 16px; height: 16px; font-size: 0; }
+.builder-pin.turn { background: #e07a00; }
+
+.leaflet-container.via-mode {
+  cursor: crosshair;
+}
+
+@media (max-width: 767px) {
+  .builder-body {
+    height: auto;
+  }
+  .builder {
+    grid-template-columns: 1fr;
+    grid-template-rows: 60vh auto;
+  }
+  .builder-map {
+    grid-row: 1;
+    min-height: 60vh;
+  }
+  .builder-panel {
+    grid-row: 2;
+    border-right: none;
+  }
+}
+
+/* My courses */
+.routes-page {
+  max-width: 60rem;
+  margin: 1.5rem auto;
+  padding: 0 1rem;
+}
+
+.routes-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: #fff;
+  font-size: 0.9rem;
+}
+
+.routes-table th,
+.routes-table td {
+  padding: 0.5rem;
+  border-bottom: 1px solid #e3e3e3;
+  text-align: left;
+  vertical-align: top;
+}
+
+.routes-table th {
+  background: #eef2f4;
+}
+
+.routes-table .btn {
+  margin: 0 0.25rem 0.25rem 0;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.8rem;
+}
+
+.routes-table select {
+  padding: 0.25rem;
+}
+
+.routes-empty {
+  padding: 1rem;
+  background: #fff;
+  border-radius: 4px;
+}
+
+.route-link {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.8rem;
+  word-break: break-all;
+  color: #1a3a4a;
+}
+
+/* My courses: CrewNerd choice, timing a shared course, the timing dialog */
+.route-crewnerd { display: block; margin-top: 0.35rem; font-size: 0.9em; }
+.time-shared { margin-top: 1.5rem; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.time-shared label { flex-basis: 100%; font-weight: 600; }
+.time-shared input { flex: 1 1 18rem; padding: 0.4rem; }
+.time-dialog { max-width: 28rem; width: calc(100% - 2rem); border: 1px solid #ccd; border-radius: 8px; padding: 1rem 1.25rem; }
+.time-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+.time-dialog select { width: 100%; margin: 0.35rem 0 0.75rem; padding: 0.35rem; }
+.time-dialog label { display: block; }

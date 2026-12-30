@@ -53,32 +53,15 @@
   let athleteId = null;
   let isOrganizer = false;
   let highContrastMode = false;
+  // The signed-in rower's own built courses (r-... ids), from /api/me/routes.
+  const Built = window.BuiltCourses;
+  let builtRoutes = [];
 
   // Elements
   let searchEl, countryFilter, distanceRange;
-  let filterProvisional, filterEstablished;
+  let filterProvisional, filterEstablished, filterBuilt;
   let detailPanel, detailContent, detailClose;
   let loginBtn;
-  let highContrastCheckbox;
-  let baseLayerOsm;
-  let baseLayerSatellite;
-  let seaMarksLayer;
-
-  /** High contrast toggle lives in the Leaflet layers panel (same box as base map / seamarks). */
-  function appendHighContrastToLayersControl(layersCtrl) {
-    const container = layersCtrl.getContainer();
-    const section = container.querySelector("section.leaflet-control-layers-list");
-    if (!section) return;
-    const label = document.createElement("label");
-    label.className = "leaflet-control-layers-high-contrast";
-    const input = document.createElement("input");
-    input.type = "checkbox";
-    input.id = "high-contrast";
-    input.setAttribute("aria-label", "High contrast mode for course polygons");
-    label.appendChild(input);
-    label.appendChild(document.createTextNode(" High contrast"));
-    section.appendChild(label);
-  }
 
   function initMap() {
     if (typeof L === "undefined" || typeof L.map !== "function") {
@@ -88,70 +71,15 @@
     try {
     map = L.map("map").setView([30, 0], 2);
 
-    map.createPane('seamarksPane');
-    map.getPane('seamarksPane').style.zIndex = 450;
-
-    baseLayerOsm = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution:
-        '© <a href="https://www.openstreetmap.org/copyright" rel="noopener">OpenStreetMap</a>',
-      maxZoom: 19,
+    // Base map, satellite, sea marks and the High contrast switch (shared with create.html).
+    const layers = window.RownativeMapLayers.add(map, {
+      onHighContrast(on) {
+        highContrastMode = on;
+        renderMarkers(true);
+        refreshOpenCourseDetail();
+      },
     });
-
-    baseLayerSatellite = L.tileLayer(
-      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-      {
-        attribution:
-          "Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community",
-        maxZoom: 19,
-      }
-    );
-
-    seaMarksLayer = L.tileLayer("https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png", {
-      attribution: 'Sea marks © <a href="https://www.openseamap.org" rel="noopener">OpenSeaMap</a>',
-      opacity: 0.95,
-      minZoom: 9,
-      maxZoom: 18,
-      pane: 'seamarksPane',
-    });
-
-    const basePref = storageGet("rownative-map-base");
-    const useSatellite = basePref === "satellite";
-    if (useSatellite) {
-      baseLayerSatellite.addTo(map);
-    } else {
-      baseLayerOsm.addTo(map);
-    }
-
-    if (storageGet("rownative-map-seamarks") === "1") {
-      seaMarksLayer.addTo(map);
-    }
-
-    const layersCtrl = L.control
-      .layers(
-        { Map: baseLayerOsm, Satellite: baseLayerSatellite },
-        { "Sea marks (OpenSeaMap)": seaMarksLayer },
-        { collapsed: false, position: "bottomleft" }
-      )
-      .addTo(map);
-    appendHighContrastToLayersControl(layersCtrl);
-
-    map.on("baselayerchange", function (e) {
-      storageSet("rownative-map-base", e.name === "Satellite" ? "satellite" : "osm");
-    });
-    map.on("overlayadd", function (e) {
-      if (e.name === "Sea marks (OpenSeaMap)") {
-        storageSet("rownative-map-seamarks", "1");
-      }
-    });
-    map.on("overlayremove", function (e) {
-      if (e.name === "Sea marks (OpenSeaMap)") {
-        storageSet("rownative-map-seamarks", "0");
-      }
-    });
-
-    highContrastMode = storageGet("rownative-high-contrast") === "1";
-    const mapEl = document.getElementById("map");
-    if (mapEl) mapEl.classList.toggle("high-contrast", highContrastMode);
+    highContrastMode = layers.highContrast;
 
     markersLayer = L.featureGroup().addTo(map);
     markersLayer._clearLayers = markersLayer.clearLayers;
@@ -243,13 +171,16 @@
       if (
         String(selectedId) === String(c.id) &&
         detailPanel &&
-        !detailPanel.classList.contains("hidden")
+        !detailPanel.classList.contains("hidden") &&
+        !detailContent.dataset.missing
       ) {
         return;
       }
       showDetail(c.id);
     } else if (detailPanel && detailContent) {
       selectedId = rawId;
+      // A built course arrives after sign-in: showDetail replaces this once it is listed.
+      detailContent.dataset.missing = "1";
       detailPanel.classList.remove("hidden");
       detailContent.innerHTML = `<p class="error">Course <code>${escapeHtml(String(rawId))}</code> is not in the list (check filters or index).</p>`;
     }
@@ -280,6 +211,7 @@
         })
         .then((data) => {
           courses = Array.isArray(data) ? data : (data?.courses && Array.isArray(data.courses) ? data.courses : []);
+          courses = Built.withBuiltCourses(courses, builtRoutes);
           if (API_BASE && typeof API_BASE === "string" && API_BASE.startsWith("http")) {
             coursesBase = "https://raw.githubusercontent.com/rownative/courses/main/courses/";
           }
@@ -307,6 +239,29 @@
           detailPanel?.classList.remove("hidden");
         }
       });
+  }
+
+  /** Put the rower's built courses on the map (or take them off when signed out). */
+  function setBuiltRoutes(routes) {
+    builtRoutes = routes;
+    courses = Built.withBuiltCourses(courses, builtRoutes);
+    const country = countryFilter ? countryFilter.value : "";
+    fillCountryFilter();
+    if (countryFilter && [...countryFilter.options].some((o) => o.value === country)) countryFilter.value = country;
+    renderMarkers(!!selectedId);
+    applyCourseHashFromLocation();
+  }
+
+  function loadBuiltCourses() {
+    return fetch(`${API_BASE}/me/routes`, { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : { routes: [] }))
+      .then((data) => setBuiltRoutes(Array.isArray(data.routes) ? data.routes : []))
+      .catch(() => setBuiltRoutes([]));
+  }
+
+  function showBuiltControls(show) {
+    document.getElementById("filter-built-label")?.classList.toggle("hidden", !show);
+    document.getElementById("legend-built")?.classList.toggle("hidden", !show);
   }
 
   function renderLikedCourses() {
@@ -435,6 +390,7 @@
       if (d < dMin || d > dMax) return false;
       if (c.status === "provisional" && !showProvisional) return false;
       if (c.status === "established" && !showEstablished) return false;
+      if (Built.isBuilt(c) && filterBuilt && !filterBuilt.checked) return false;
       return true;
     });
   }
@@ -447,7 +403,7 @@
       const lon = c.center_lon;
       if (lat == null || lon == null) return;
       const liked = isSignedIn && userLiked.has(String(c.id));
-      const fillColor = liked ? "#c66" : (c.status === "established" ? "#0a7" : "#fa0");
+      const fillColor = Built.isBuilt(c) ? "#85c" : liked ? "#c66" : (c.status === "established" ? "#0a7" : "#fa0");
       const m = L.circleMarker([lat, lon], {
         radius: 8,
         fillColor,
@@ -486,17 +442,26 @@
       return;
     }
     selectedId = id;
+    delete detailContent.dataset.missing;
     detailContent.innerHTML = `<p>Loading…</p>`;
     detailPanel.classList.remove("hidden");
-    fetchCourseDetail(id)
+    fetchCourseDetail(c)
       .then((full) => renderDetail(full, c))
       .catch(() => {
         renderDetail(c, c);
       });
   }
 
-  function fetchCourseDetail(id) {
-    const idStr = encodeURIComponent(String(id));
+  function fetchCourseDetail(meta) {
+    if (Built.isBuilt(meta)) {
+      // Private built courses need the owner's cookie.
+      const urls = Built.builtCourseUrls(API_BASE, meta.id);
+      return fetch(urls.json, { credentials: "include" }).then((r) => {
+        if (!r.ok) throw new Error(String(r.status));
+        return r.json();
+      });
+    }
+    const idStr = encodeURIComponent(String(meta.id));
     const load = (base) =>
       fetch(`${base}${idStr}.json`).then((r) => {
         if (!r.ok) throw new Error(String(r.status));
@@ -582,10 +547,19 @@
     const idHtml = escapeHtml(idStr);
     const idPath = encodeURIComponent(idStr);
     const liked = userLiked.has(idStr);
-    const kmlUrl = API_BASE
-      ? `${API_BASE}/courses/${idPath}`
-      : `${kmlBase}${idPath}.kml`;
-    const likeButtonHtml = isSignedIn
+    const built = Built.isBuilt(meta);
+    const builtUrls = built ? Built.builtCourseUrls(API_BASE, meta.id) : null;
+    const kmlUrl = built
+      ? builtUrls.kml
+      : API_BASE
+        ? `${API_BASE}/courses/${idPath}`
+        : `${kmlBase}${idPath}.kml`;
+    const sharing = { private: "Only me", link: "Anyone with the link", submitted: "Submitted to the library" }[meta.visibility] || "";
+    const idLineHtml = built
+      ? `<p class="course-id built"><strong>Built by you</strong> — ${escapeHtml(sharing)} — <code>${idHtml}</code> — <a href="my-routes.html">My courses</a></p>`
+      : `<p class="course-id"><strong>ID:</strong> <code>${idHtml}</code> — <code>courses/${idHtml}.json</code></p>`;
+    // Likes are for library courses; built ones choose CrewNerd in My courses.
+    const likeButtonHtml = isSignedIn && !built
       ? `<button type="button" class="btn like-btn ${liked ? "liked" : ""}" data-id="${idHtml}">${liked ? "♥ Liked" : "♡ Like"}</button>`
       : "";
     const calculateBtnHtml = isSignedIn
@@ -600,7 +574,7 @@
     const pathPts = pathLatLngs(full);
     let html = `
       <h2>${escapeHtml(meta.name)}</h2>
-      <p class="course-id"><strong>ID:</strong> <code>${idHtml}</code> — <code>courses/${idHtml}.json</code></p>
+      ${idLineHtml}
       <p><strong>Distance:</strong> ${escapeHtml(meta.distance_m || "—")} m</p>
       ${pathPts.length ? `<p><strong>Traced path:</strong> ${(pathLengthM(pathPts) / 1000).toFixed(1)} km (${pathPts.length} points)</p>` : ""}
       <p><strong>Country:</strong> ${escapeHtml(meta.country || "—")}</p>
@@ -612,6 +586,7 @@
         ${likeButtonHtml}
         ${calculateBtnHtml}
         ${createChallengeHtml}
+        ${built && meta.visibility !== "submitted" ? `<a href="${escapeHtml(builtUrls.edit)}" class="btn">Edit</a>` : ""}
         ${isSignedIn && meta.status === 'provisional' ? `<a href="update.html?id=${idPath}" class="btn">Update with new KML</a>` : ''}
       </p>
       ${courseTimesSection}
@@ -706,7 +681,7 @@
           userLiked.add(sid);
         }
         renderLikedCourses();
-        fetchCourseDetail(id).then((full) => renderDetail(full, c));
+        fetchCourseDetail(c).then((full) => renderDetail(full, c));
       }
     }
     const url = `${API_BASE}/rowers/courses/${id}/follow/`;
@@ -1072,6 +1047,9 @@
         if (myTimesLink) myTimesLink.classList.toggle("hidden", !data.athleteId);
         const organiserLink = document.getElementById("organiser-link");
         if (organiserLink) organiserLink.classList.toggle("hidden", !(data.athleteId && data.isOrganizer));
+        showBuiltControls(!!data.athleteId);
+        if (data.athleteId) loadBuiltCourses();
+        else if (builtRoutes.length) setBuiltRoutes([]);
         renderMarkers(!!selectedId);
         refreshOpenCourseDetail();
       })
@@ -1080,6 +1058,8 @@
         athleteId = null;
         isOrganizer = false;
         showAuthError(e.message || "fetch failed");
+        showBuiltControls(false);
+        if (builtRoutes.length) setBuiltRoutes([]);
         const legendLiked = document.getElementById("legend-liked");
         if (legendLiked) legendLiked.classList.add("hidden");
         renderLikedCourses();
@@ -1107,6 +1087,7 @@
     distanceRange = document.getElementById("distance-range");
     filterProvisional = document.getElementById("filter-provisional");
     filterEstablished = document.getElementById("filter-established");
+    filterBuilt = document.getElementById("filter-built");
     detailPanel = document.getElementById("detail-panel");
     detailContent = document.getElementById("detail-content");
     detailClose = document.getElementById("close-detail");
@@ -1118,19 +1099,7 @@
     if (distanceRange) distanceRange.addEventListener("change", runFilters);
     if (filterProvisional) filterProvisional.addEventListener("change", runFilters);
     if (filterEstablished) filterEstablished.addEventListener("change", runFilters);
-
-    highContrastCheckbox = document.getElementById("high-contrast");
-    if (highContrastCheckbox) {
-      highContrastCheckbox.checked = highContrastMode;
-      highContrastCheckbox.addEventListener("change", () => {
-        highContrastMode = highContrastCheckbox.checked;
-        storageSet("rownative-high-contrast", highContrastMode ? "1" : "0");
-        const mapEl = document.getElementById("map");
-        if (mapEl) mapEl.classList.toggle("high-contrast", highContrastMode);
-        renderMarkers(true);
-        refreshOpenCourseDetail();
-      });
-    }
+    if (filterBuilt) filterBuilt.addEventListener("change", runFilters);
 
     window.addEventListener("hashchange", onCourseHashChange);
 

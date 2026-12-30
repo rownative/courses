@@ -4,6 +4,10 @@ Thank you for your interest in contributing to the rownative courses library. Th
 
 ## Adding a new course
 
+### Option 0: Route builder
+
+At [rownative.icu/create](https://rownative.icu/create.html), sign in, click a start on the map and then a finish, or give a length (or an out-and-back) and a direction. The builder traces the line along the water from OpenStreetMap, places the gates and refuses lines that cross land, weirs or water narrower than 8 m. Saved courses are private until you share the link or submit them to the library. See [docs/ROUTE_BUILDER.md](docs/ROUTE_BUILDER.md).
+
 ### Option 1: Web form (recommended)
 
 1. Create your course in [Google Earth](https://earth.google.com):

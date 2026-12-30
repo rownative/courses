@@ -17,7 +17,7 @@ Use --no-reload to disable watching and browser refresh.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import errno
 import json
 import threading
@@ -183,6 +183,8 @@ MOCK_CHALLENGE_ID = 1
 MOCK_RESULT_ID = 1
 MOCK_COURSE_PATHS = {}  # (challenge id, result id) -> public synthetic segment
 MOCK_STANDARD_COLLECTIONS = []  # type: list[dict]
+MOCK_ROUTES = {}  # route builder: id -> stored route (see _handle_api_me_routes_*)
+MOCK_ROUTE_SEQ = 1
 
 
 def _parse_cookies(header):
@@ -356,7 +358,12 @@ class MockAPIRequestHandler(http.server.SimpleHTTPRequestHandler):
         # Normalize keys to match worker response (snake_case from DB)
         out = []
         for t in MOCK_COURSE_TIMES:
-            out.append({
+            extra = {}
+            cid = str(t.get("course_id"))
+            if cid.startswith("r-"):
+                route = MOCK_ROUTES.get(cid)
+                extra = {"courseName": route["course"]["name"], "courseChanged": False} if route else {"courseDeleted": True}
+            out.append({**extra,
                 "id": t.get("id"),
                 "activity_id": t.get("activity_id"),
                 "course_id": t.get("course_id"),
@@ -959,6 +966,169 @@ class MockAPIRequestHandler(http.server.SimpleHTTPRequestHandler):
         self.wfile.write(kml_content.encode("utf-8"))
         return True
 
+    # ── Route builder (create.html / my-routes.html) ─────────────────────────────
+    def _read_json_body(self):
+        content_length = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(content_length).decode("utf-8") if content_length else "{}"
+        try:
+            return json.loads(body or "{}")
+        except json.JSONDecodeError:
+            return None
+
+    def _mock_validate_course(self, course):
+        """Run scripts/validate_course.py on the course; returns an error string or None."""
+        import tempfile
+        from validate_course import validate_course_detailed
+
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
+            json.dump(course, f)
+            tmp = f.name
+        try:
+            ok, msg, warnings = validate_course_detailed(Path(tmp))
+        finally:
+            os.unlink(tmp)
+        if not ok:
+            return msg
+        if warnings:
+            return "; ".join(warnings)
+        return None
+
+    def _route_api(self, route):
+        return {
+            "id": route["id"],
+            "visibility": route["visibility"],
+            "course": route["course"],
+            "params": route.get("params"),
+            "prUrl": route.get("prUrl"),
+            "inCrewnerd": route.get("inCrewnerd", True),
+            "createdAt": route["createdAt"],
+            "updatedAt": route["updatedAt"],
+        }
+
+    def _handle_api_me_routes_list(self) -> bool:
+        if not _is_mock_signed_in(self.headers.get("Cookie")):
+            self._send_json({"error": "Unauthorised"}, 401)
+            return True
+        routes = sorted(MOCK_ROUTES.values(), key=lambda r: r["updatedAt"], reverse=True)
+        self._send_json({"routes": [self._route_api(r) for r in routes]})
+        return True
+
+    def _handle_api_me_routes_save(self, route_id=None) -> bool:
+        global MOCK_ROUTE_SEQ
+        if not _is_mock_signed_in(self.headers.get("Cookie")):
+            self._send_json({"error": "Unauthorised"}, 401)
+            return True
+        data = self._read_json_body()
+        if not isinstance(data, dict):
+            self._send_json({"error": "Expected a JSON body"}, 400)
+            return True
+        existing = MOCK_ROUTES.get(route_id) if route_id else None
+        if route_id and not existing:
+            self._send_json({"error": "Not found"}, 404)
+            return True
+        visibility = data.get("visibility") or (existing or {}).get("visibility") or "private"
+        if visibility not in ("private", "link") and not (existing and existing["visibility"] == "submitted"):
+            self._send_json({"error": "visibility must be private or link"}, 400)
+            return True
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if route_id is None:
+            route_id = f"r-mock{MOCK_ROUTE_SEQ:04d}"
+            MOCK_ROUTE_SEQ += 1
+        course = data.get("course")
+        if course is None and existing:
+            course = existing["course"]
+        if not isinstance(course, dict):
+            self._send_json({"error": "Missing course"}, 400)
+            return True
+        course = dict(course)
+        course["id"] = route_id
+        course["status"] = "provisional"
+        course["submitted_by"] = "rownative.icu route builder"
+        err = self._mock_validate_course(course)
+        if err:
+            self._send_json({"error": f"Course check failed: {err}"}, 400)
+            return True
+        route = {
+            "id": route_id,
+            "visibility": existing["visibility"] if existing and existing["visibility"] == "submitted" else visibility,
+            "course": course,
+            "params": data.get("params", (existing or {}).get("params")),
+            "prUrl": (existing or {}).get("prUrl"),
+            "inCrewnerd": data.get("inCrewnerd", (existing or {}).get("inCrewnerd", True)),
+            "createdAt": (existing or {}).get("createdAt", now),
+            "updatedAt": now,
+        }
+        MOCK_ROUTES[route_id] = route
+        self._send_json({"route": self._route_api(route)}, 200 if existing else 201)
+        return True
+
+    def _handle_api_me_routes_get(self, route_id) -> bool:
+        if not _is_mock_signed_in(self.headers.get("Cookie")):
+            self._send_json({"error": "Unauthorised"}, 401)
+            return True
+        route = MOCK_ROUTES.get(route_id)
+        if not route:
+            self._send_json({"error": "Not found"}, 404)
+            return True
+        self._send_json({"route": self._route_api(route)})
+        return True
+
+    def _handle_api_me_routes_delete(self, route_id) -> bool:
+        if not _is_mock_signed_in(self.headers.get("Cookie")):
+            self._send_json({"error": "Unauthorised"}, 401)
+            return True
+        route = MOCK_ROUTES.get(route_id)
+        if not route:
+            self._send_json({"error": "Not found"}, 404)
+            return True
+        del MOCK_ROUTES[route_id]
+        self._send_json({"deleted": route_id})
+        return True
+
+    def _handle_api_me_routes_submit(self, route_id) -> bool:
+        if not _is_mock_signed_in(self.headers.get("Cookie")):
+            self._send_json({"error": "Unauthorised"}, 401)
+            return True
+        route = MOCK_ROUTES.get(route_id)
+        if not route:
+            self._send_json({"error": "Not found"}, 404)
+            return True
+        route["visibility"] = "submitted"
+        route["prUrl"] = "https://github.com/rownative/courses/pull/9999"
+        self._send_json({"prUrl": route["prUrl"], "route": self._route_api(route)})
+        return True
+
+    def _handle_api_public_route(self, route_id, ext) -> bool:
+        route = MOCK_ROUTES.get(route_id)
+        owner = _is_mock_signed_in(self.headers.get("Cookie"))
+        if not route or (route["visibility"] == "private" and not owner):
+            self._send_json({"error": "Not found"}, 404)
+            return True
+        course = route["course"]
+        if ext == "kml":
+            from generate_kml import course_to_kml
+
+            body = course_to_kml(course).encode("utf-8")
+            ctype = "application/vnd.google-earth.kml+xml"
+        elif ext == "gpx":
+            from xml.sax.saxutils import escape as xml_escape
+
+            pts = "".join(f'<trkpt lat="{p["lat"]}" lon="{p["lon"]}"></trkpt>' for p in course.get("path") or [])
+            body = (
+                '<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="rownative.icu route builder" '
+                f'xmlns="http://www.topografix.com/GPX/1/1"><trk><name>{xml_escape(str(course["name"]))}</name><trkseg>{pts}</trkseg></trk></gpx>'
+            ).encode("utf-8")
+            ctype = "application/gpx+xml"
+        else:
+            body = json.dumps(course, indent=2).encode("utf-8")
+            ctype = "application/json"
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(body)
+        return True
+
     def _try_handle_mock(self) -> bool:
         path = self.path
         if "?" in path:
@@ -973,6 +1143,27 @@ class MockAPIRequestHandler(http.server.SimpleHTTPRequestHandler):
         m = re.match(r"^/api/challenges/([^/]+)/results/([^/]+)/track/?$", path)
         if m and self.command == "GET":
             return self._handle_api_challenge_course_track(m.group(1), m.group(2))
+
+        # Route builder
+        if path in ("/api/me/routes", "/api/me/routes/"):
+            if self.command == "GET":
+                return self._handle_api_me_routes_list()
+            if self.command == "POST":
+                return self._handle_api_me_routes_save()
+        m = re.match(r"^/api/me/routes/([A-Za-z0-9_-]{1,128})/submit/?$", path)
+        if m and self.command == "POST":
+            return self._handle_api_me_routes_submit(m.group(1))
+        m = re.match(r"^/api/me/routes/([A-Za-z0-9_-]{1,128})/?$", path)
+        if m:
+            if self.command == "GET":
+                return self._handle_api_me_routes_get(m.group(1))
+            if self.command == "PUT":
+                return self._handle_api_me_routes_save(m.group(1))
+            if self.command == "DELETE":
+                return self._handle_api_me_routes_delete(m.group(1))
+        m = re.match(r"^/api/routes/([A-Za-z0-9_-]{1,128})(?:\.(json|kml|gpx))?/?$", path)
+        if m and self.command == "GET":
+            return self._handle_api_public_route(m.group(1), m.group(2) or "json")
 
         # API (GET-only for read endpoints so POST in do_POST is not misrouted)
         if path in ("/api/me", "/api/me/") and self.command == "GET":
@@ -990,10 +1181,10 @@ class MockAPIRequestHandler(http.server.SimpleHTTPRequestHandler):
         m = re.match(r"^/api/rowers/courses/(\d+)/(follow|unfollow)/?$", path)
         if m and self.command == "POST":
             return self._handle_api_rowers_follow_unfollow(m.group(1), m.group(2))
-        m = re.match(r"^/api/courses/(\d+)/calculate-time/?$", path)
+        m = re.match(r"^/api/courses/(\d+|r-[A-Za-z0-9_-]{1,64})/calculate-time/?$", path)
         if m and self.command == "POST":
             return self._handle_api_courses_calculate_time(m.group(1))
-        m = re.match(r"^/api/courses/(\d+)/course-times/?$", path)
+        m = re.match(r"^/api/courses/(\d+|r-[A-Za-z0-9_-]{1,64})/course-times/?$", path)
         if m and self.command == "POST":
             return self._handle_api_courses_course_times(m.group(1))
         if path in ("/api/courses/submit", "/api/courses/submit/"):
@@ -1080,6 +1271,11 @@ class MockAPIRequestHandler(http.server.SimpleHTTPRequestHandler):
         self.send_error(405, "Method Not Allowed")
 
     def do_DELETE(self) -> None:
+        if self._try_handle_mock():
+            return
+        self.send_error(405, "Method Not Allowed")
+
+    def do_PUT(self) -> None:
         if self._try_handle_mock():
             return
         self.send_error(405, "Method Not Allowed")

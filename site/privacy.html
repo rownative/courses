@@ -29,6 +29,8 @@
         <div id="auth-status">
           <a href="index.html">Map</a>
           <a href="challenges.html">Challenges</a>
+          <a href="create.html" id="create-link">Create</a>
+          <a href="my-routes.html" id="my-routes-link">My courses</a>
           <a href="my-times.html" id="my-times-link" class="hidden">My times</a>
           <a href="organiser.html" id="organiser-link" class="hidden">My challenges</a>
           <a href="import.html" id="import-link">Import</a>
@@ -47,7 +49,7 @@
 
   <main class="privacy-page">
   <h1>Privacy Policy</h1>
-  <p>Last updated: September 2026</p>
+  <p>Last updated: December 2026</p>
 
   <p>rownative.icu is an open-source, community-maintained platform for GPS-defined rowing courses. This policy describes what data we collect, why, and how it is handled.</p>
 
@@ -62,6 +64,8 @@
     <li><strong>Session cookie.</strong> After you sign in, we store an encrypted HTTP-only cookie (<code>rn_session</code>) in your browser containing your athlete ID and OAuth tokens. This cookie is used to keep you logged in and is never sent to third parties.</li>
     <li><strong>Liked courses.</strong> If you like a course, your athlete ID and the list of liked course IDs are stored in Cloudflare KV (key-value storage). This is used to sync your liked courses to CrewNerd.</li>
     <li><strong>Submitted courses.</strong> If you submit a course, the course geometry (GPS polygon data) is stored in this repository as a public file. No personal information is included in the course file.</li>
+    <li><strong>Courses you build.</strong> Courses you save with the <a href="create.html">route builder</a> are stored in Cloudflare D1 against your intervals.icu athlete ID: the course (its gates and traced line, name, country and notes), the points and settings you built it from, who can see it, whether it goes to CrewNerd, and the pull request if you submitted it. Delete a course on <a href="my-routes.html">My courses</a> and it is removed from D1 straight away (a library pull request you opened stays on GitHub, where courses are public).</li>
+    <li><strong>Courses shared by link.</strong> A built course set to “Anyone with the link” can be read by anyone who has its link, without signing in, and by other apps such as VirtualRow. Its link is random and is not listed anywhere; set the course back to “Only me” to stop sharing it. Any signed-in rower who has the link can also time a row on it; their saved times are theirs.</li>
     <li><strong>Challenge results.</strong> When you submit a challenge result, we store the submitting athlete ID, submitted display name or crew name, activity ID, result time, measured course distance, workout date, category details, and validation status so the leaderboard and challenge administration can work. A reduced-detail GPS track of the submitted workout is also retained for the challenge organiser to review the result.</li>
   </ul>
 
@@ -80,11 +84,14 @@
   <ul>
     <li><strong>intervals.icu</strong> — identity provider. Their <a href="https://intervals.icu/privacy">privacy policy</a> applies to your intervals.icu account.</li>
     <li><strong>Cloudflare</strong> — Worker compute, KV storage, and D1 database storage. Cloudflare may log request metadata (IP address, timestamp) as part of normal infrastructure operation.</li>
+    <li><strong>OpenStreetMap water (Overpass)</strong> — while you build a course, your browser sends the map area around the points you chose to an Overpass server (<a href="https://overpass-api.de">overpass-api.de</a>, with <a href="https://overpass.kumi.systems">overpass.kumi.systems</a> as a fallback) to load the rivers, lakes and canals there. It is sent from your browser, so the server sees your IP address and that area; nothing that identifies your account is sent.</li>
+    <li><strong>Map tiles</strong> — your browser loads the map images directly from <a href="https://www.openstreetmap.org">OpenStreetMap</a>. If you switch on Satellite it also loads them from Esri (<a href="https://www.esri.com/en-us/privacy/overview">privacy</a>, server.arcgisonline.com), and if you switch on Sea marks from <a href="https://www.openseamap.org">OpenSeaMap</a> (tiles.openseamap.org). Each of these sees your IP address and the area you are looking at; nothing that identifies your account is sent. Your choice is remembered in your browser.</li>
+    <li><strong>unpkg</strong> — pages with a map load the Leaflet map library from <a href="https://unpkg.com">unpkg.com</a>, so it sees your IP address and ordinary request details; nothing that identifies your account is sent.</li>
     <li><strong>GitHub Pages</strong> — static site hosting. GitHub may log request metadata per their <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">privacy policy</a>.</li>
   </ul>
 
   <h2>Data retention</h2>
-  <p>Your liked-course list is retained until you remove it (by unliking all courses) or request deletion. Session cookies expire when you sign out or after the OAuth token expires. You can request deletion of your liked-course data by opening an issue at <a href="https://github.com/rownative/courses/issues">github.com/rownative/courses/issues</a>.</p>
+  <p>Your liked-course list is retained until you remove it (by unliking all courses) or request deletion. Courses you build are kept until you delete them on My courses, and course times until you remove them on My times. Session cookies expire when you sign out or after the OAuth token expires. You can request deletion of your liked-course data by opening an issue at <a href="https://github.com/rownative/courses/issues">github.com/rownative/courses/issues</a>.</p>
 
   <h2>Your rights (GDPR)</h2>
   <p>If you are in the European Economic Area, you have the right to access, correct, or delete your personal data. To exercise these rights, open an issue at <a href="https://github.com/rownative/courses/issues">github.com/rownative/courses/issues</a> or contact us via the repository.</p>

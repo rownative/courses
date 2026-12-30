@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>My courses | rownative.icu</title>
+  <link rel="icon" href="logo.png" type="image/png" />
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="create.css" />
+</head>
+<body>
+  <header>
+    <div class="header-top">
+      <div class="header-brand">
+        <h1><a href="index.html"><img src="logo.png" alt="" class="logo" /> Rowing Courses</a></h1>
+        <p class="tagline">Courses you built</p>
+      </div>
+      <button type="button" class="hamburger" id="nav-toggle" aria-label="Menu" aria-expanded="false" aria-controls="nav-overlay">
+        <span></span><span></span><span></span>
+      </button>
+      <div class="nav-overlay" id="nav-overlay" aria-hidden="true">
+        <div class="nav-overlay-backdrop" data-dismiss="nav"></div>
+        <div id="auth-status">
+          <a href="index.html">Map</a>
+          <a href="challenges.html">Challenges</a>
+          <a href="create.html" id="create-link">Create</a>
+          <a href="my-routes.html" id="my-routes-link">My courses</a>
+          <a href="my-times.html" id="my-times-link" class="hidden">My times</a>
+          <a href="import.html" id="import-link">Import</a>
+          <a href="submit.html" id="submit-link">Submit</a>
+          <a href="about.html">About</a>
+          <a href="/oauth/authorize" id="sign-in-link" class="hidden">Sign in with intervals.icu</a>
+          <span id="user-info" class="hidden"></span>
+          <a href="/oauth/logout" id="sign-out-link" class="hidden">Sign out</a>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="routes-page">
+    <h2>My courses</h2>
+    <p>Courses you made with the <a href="create.html">route builder</a>. They sync to CrewNerd with your liked courses unless you untick <strong>In CrewNerd</strong>.
+      <strong>Calculate my time</strong> times a row on one of them, as on the map.
+      <strong>Only me</strong> keeps a course private; <strong>Anyone with the link</strong> lets your crew, or another app such as VirtualRow, open it by its link.
+      <strong>Submit to the library</strong> opens a pull request to add it to the public library; it goes on the map for everyone once a maintainer has reviewed and merged it.</p>
+    <div id="routes-status" role="status" aria-live="polite"></div>
+    <div id="routes"></div>
+    <form id="time-shared" class="time-shared hidden">
+      <label for="time-shared-input">Time a course someone shared with you</label>
+      <input id="time-shared-input" type="text" placeholder="Paste its link or r-… id" autocomplete="off" />
+      <button type="submit" class="btn btn-secondary">Calculate my time</button>
+    </form>
+    <dialog id="time-dialog" class="time-dialog" aria-labelledby="time-dialog-title">
+      <h3 id="time-dialog-title">Calculate my time</h3>
+      <label for="time-activity">Workout (on-the-water rows from the last month)</label>
+      <select id="time-activity"><option value="">Loading…</option></select>
+      <p id="time-result" role="status" aria-live="polite"></p>
+      <div class="builder-row">
+        <button type="button" id="time-calc" class="btn" disabled>Calculate</button>
+        <button type="button" id="time-save" class="btn hidden">Save time</button>
+        <button type="button" id="time-close" class="btn btn-secondary">Close</button>
+      </div>
+    </dialog>
+  </main>
+
+  <script src="api-config.js"></script>
+  <script src="course-timing.js"></script>
+  <script src="my-routes.js"></script>
+  <script src="nav.js"></script>
+</body>
+</html>
