@@ -685,3 +685,44 @@ test("a course that would need more than 300 gates is refused with a reason", ()
   const chk = G.checkRoute(G.createWaterGrid(f, G.bboxAround(many.path, 200)), f, many);
   assert.ok(chk.errors.some((e) => /301 gates.*at most 300/.test(e)), chk.errors.join("; "));
 });
+
+// ── Review: out and back round a turn point you choose, such as a real buoy (courses#35) ──
+test("out and back by turn point: the course rounds the buoy you clicked and comes back", () => {
+  const lake = wideLake();
+  const buoy = ll(1500, 40);
+  const plan = G.planCourse(lake, { mode: "turn", start: ll(300, 0), turn: buoy, vias: [] }, { id: "r-buoy", name: "Buoy", country: "GB" });
+  assert.equal(plan.ok, true, plan.error);
+  assert.deepEqual(plan.check.errors, []);
+  assert.ok(G.distLL(plan.turnPoint, buoy) < 5, "turns at the buoy");
+  const path = plan.course.path;
+  // Out to the buoy and back: about twice the leg, plus the turn.
+  const leg = G.distLL(ll(300, 0), buoy);
+  const len = G.pathLengthM(path);
+  assert.ok(len > 2 * leg - 20 && len < 2 * leg + 120, `length ${len} for a ${leg} m leg`);
+  // The line goes round the buoy, not through it, and ends near the start.
+  assert.ok(G.pathMinDistanceM(path, buoy.lat, buoy.lon) >= 5);
+  assert.ok(G.distLL(path[path.length - 1], path[0]) < 120);
+  assert.ok(plan.course.polygons.some((p) => p.name === "Turn"));
+  assert.equal(G.courseName("Wide Lake", "turn", null, len), `Wide Lake ${G.lengthLabel(Math.round(len))} out and back`);
+});
+
+test("out and back by turn point: the outbound leg goes through the via-points", () => {
+  const lake = wideLake();
+  const via = ll(900, 150);
+  const plan = G.planCourse(lake, { mode: "turn", start: ll(300, 0), turn: ll(1500, 0), vias: [via] }, {});
+  assert.equal(plan.ok, true, plan.error);
+  assert.ok(G.pathMinDistanceM(plan.course.path, via.lat, via.lon) < 60);
+});
+
+test("out and back by turn point: a turn point away from the water is refused and named", () => {
+  const plan = G.planCourse(wideLake(), { mode: "turn", start: ll(300, 0), turn: ll(1500, 900), vias: [] }, {});
+  assert.equal(plan.ok, false);
+  assert.match(plan.error, /turn point/);
+});
+
+test("the page offers out and back round a turn point", () => {
+  const html = fs.readFileSync(path.join(ROOT, "site", "create.html"), "utf8");
+  assert.match(html, /<input type="radio" name="mode" value="turn" \/> Out and back round a turn point/);
+  const js = fs.readFileSync(path.join(ROOT, "site", "route-builder.js"), "utf8");
+  assert.match(js, /Click the turn point/);
+});
