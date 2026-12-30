@@ -14,6 +14,7 @@ Each course is stored as a single JSON file in the `courses/` directory. The fil
 | `distance_m` | number | yes | Course length in meters (sum of centroid-to-centroid distances along polygon chain). |
 | `notes` | string | no | Optional description shown in CrewNerd and on the course page. |
 | `status` | string | yes | One of `provisional` or `established`. |
+| `comment` | string | no | Maintainer's note on a known problem with the course. Shown on the course page while `status` is `provisional`. |
 | `submitted_by` | string | no | Optional (e.g. `"migrated from Rowsandall"`). |
 | `polygons` | array | yes | At least two polygons defining start, waypoints, and finish. |
 | `path` | array | no | Traced course centreline as ordered `{lat, lon}` points, start to finish. Advisory: `polygons` remains the authority for timing and gate detection. See [Path](#path-optional). |
