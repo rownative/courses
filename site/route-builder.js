@@ -6,6 +6,7 @@
   "use strict";
 
   const G = window.RouteGeometry;
+  const S = window.RouteBuilderState;
   const API_BASE = (typeof window.ROWNATIVE_API !== "undefined" && window.ROWNATIVE_API) ? window.ROWNATIVE_API : "/api";
   const OVERPASS_URLS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
   const LAST_VIEW_KEY = "rownative-builder-view";
@@ -16,7 +17,7 @@
     sumLength: $("sum-length"), sumGates: $("sum-gates"), sumSnap: $("sum-snap"),
     errors: $("errors"), warnings: $("warnings"), bridges: $("bridges"),
     name: $("course-name"), notes: $("course-notes"), country: $("course-country"), visibility: $("visibility"),
-    save: $("save-btn"), saveResult: $("save-result"),
+    save: $("save-btn"), saveResult: $("save-result"), downloads: document.querySelectorAll("[data-download]"),
     lengthControls: $("length-controls"), lengthPreset: $("length-preset"), lengthCustom: $("length-custom"),
     direction: $("direction"), flowHint: $("flow-hint"),
     via: $("via-btn"), retrace: $("retrace-btn"), clear: $("clear-btn"),
@@ -32,6 +33,7 @@
     features: null, grid: null, waterBbox: null,
     course: null, check: null, outWarnings: [],
     viaMode: false,
+    autoName: "",
     countries: [], index: [],
   };
 
@@ -72,6 +74,10 @@
       li.textContent = t;
       ul.appendChild(li);
     }
+  }
+
+  function escapeHtml(s) {
+    return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
 
   const fmtLen = (m) => (m >= 1000 ? `${(m / 1000).toFixed(m >= 10000 ? 1 : 2)} km` : `${Math.round(m)} m`);
@@ -151,85 +157,67 @@
   }
 
   // ── Tracing ──────────────────────────────────────────────────────────────────
-  function snap(p, label) {
-    const s = G.snapToWater(state.grid, p);
-    if (!s) throw new Error(`The ${label} is not on rowable water: there is no water at least ${G.MIN_WATER_WIDTH_M} m wide within ${G.MAX_SNAP_M} m.`);
-    return s;
-  }
-
   function placeName(p) {
     return state.features ? G.describePlace(state.features, p).replace(/ \([-0-9., ]+\)$/, "") : "";
+  }
+
+  function builderParams() {
+    return {
+      mode: state.mode,
+      start: state.start,
+      finish: state.mode === "finish" ? state.finish : null,
+      vias: state.vias,
+      lengthM: state.mode === "finish" ? null : requestedLength(),
+      direction: state.mode === "finish" ? null : els.direction.value,
+    };
+  }
+
+  function noteSnap(plan) {
+    if (!plan.start) return;
+    state.start = plan.start;
+    state.snapNote = plan.startSnapM > 0.5 ? `snapped ${Math.round(plan.startSnapM)} m onto the water` : "on the water";
+    const where = placeName(state.start);
+    if (where) state.snapNote += ` (${where})`;
+    const flow = G.flowDirectionAt(state.features, state.start);
+    els.flowHint.textContent = flow ? `Downstream here follows ${flow.name || "the mapped waterway"}.` : "No mapped river flows past the start: pick a compass direction.";
   }
 
   let traceSeq = 0;
   async function retrace() {
     const seq = ++traceSeq;
+    state.snapNote = "";
     state.course = null;
     state.check = null;
     courseLayer.clearLayers();
     els.saveResult.classList.add("hidden");
     drawMarkers();
     updateStepHint();
+    updateSave();
     if (!state.start || (state.mode === "finish" && !state.finish)) {
       els.review.classList.add("hidden");
       setStatus("");
       return;
     }
     try {
-      const L0 = requestedLength();
-      let pts;
-      if (state.mode === "finish") {
-        pts = [state.start].concat(state.vias, [state.finish]);
-        await ensureWater(pts, 1500);
-      } else {
-        const reach = state.mode === "oab" ? L0 / 2 : L0;
-        await ensureWater([state.start].concat(state.vias), Math.min(20000, reach * 0.75 + 1000));
-      }
+      const params = builderParams();
+      await ensureWater(G.planPoints(params), G.waterMarginM(params));
       if (seq !== traceSeq) return;
       setStatus("Tracing the line along the water…", true);
       await new Promise((r) => setTimeout(r, 0));
-
-      const s0 = snap(state.start, "start");
-      if (s0.distM > 0.5) state.start = s0.point;
-      state.snapNote = s0.distM > 0.5 ? `snapped ${Math.round(s0.distM)} m onto the water` : "on the water";
-      const where = placeName(state.start);
-      if (where) state.snapNote += ` (${where})`;
-      const flow = G.flowDirectionAt(state.features, state.start);
-      els.flowHint.textContent = flow ? `Downstream here follows ${flow.name || "the mapped waterway"}.` : "No mapped river flows past the start: pick a compass direction.";
-
       const meta = { name: els.name.value.trim(), notes: els.notes.value.trim(), country: els.country.value };
-      let res, traced, opts = {};
-      state.outWarnings = [];
-      if (state.mode === "finish") {
-        const vias = state.vias.map((v, i) => snap(v, `via-point ${i + 1}`).point);
-        const fin = snap(state.finish, "finish");
-        state.finish = fin.point;
-        traced = G.tracePoints(state.grid, state.features, [state.start].concat(vias, [state.finish]));
-        if (!traced.ok) throw new Error(traced.error);
-        res = G.buildCourse(state.grid, traced.path, meta);
-      } else if (state.mode === "length") {
-        traced = G.traceLength(state.grid, state.features, state.start, L0, els.direction.value);
-        if (!traced.ok) throw new Error(traced.error);
-        res = G.buildCourse(state.grid, traced.path, meta);
-      } else {
-        const out = G.traceLength(state.grid, state.features, state.start, L0 / 2 + 60, els.direction.value);
-        if (!out.ok) throw new Error(out.error.replace(/Try \d+ m, or an out-and-back\./, "Try a shorter out-and-back."));
-        res = G.buildOutAndBack(state.grid, state.features, out.path, L0, meta);
-        if (!res.ok) throw new Error(res.error);
-        state.outWarnings = res.warnings;
-        state.turnPoint = res.turnPoint;
-        opts = { skipNear: [{ point: res.turnPoint, radius: G.STAKE_RADIUS_M * 3 }] };
-      }
+      const plan = G.planCourse(state.features, params, meta, { grid: state.grid });
       if (seq !== traceSeq) return;
-      state.course = res.course;
-      state.check = G.checkRoute(state.grid, state.features, res.course, opts);
-      if (state.mode === "length" || state.mode === "oab") {
-        const got = state.check.lengthM;
-        if (Math.abs(got - L0) > Math.max(10, L0 * 0.01)) state.check.errors.push(`The traced length is ${Math.round(got)} m, not the ${L0} m you asked for.`);
-      }
+      noteSnap(plan);
+      if (!plan.ok) throw new Error(plan.error);
+      if (plan.finish) state.finish = plan.finish;
+      state.course = plan.course;
+      state.check = plan.check;
+      state.outWarnings = plan.warnings;
+      state.turnPoint = plan.turnPoint;
       setStatus("");
       showReview();
       drawCourse();
+      drawMarkers();
     } catch (e) {
       if (seq !== traceSeq) return;
       setStatus("");
@@ -258,10 +246,11 @@
     } else {
       els.bridges.classList.add("hidden");
     }
-    if (!els.name.value.trim()) {
-      const where = placeName(state.start);
-      const kind = state.mode === "oab" ? " out and back" : "";
-      els.name.value = `${where ? where + " " : ""}${fmtLen(chk.lengthM)}${kind}`.trim();
+    // Name the course until the rower types a name of their own.
+    const typed = els.name.value.trim();
+    if (!typed || typed === state.autoName) {
+      state.autoName = G.courseName(placeName(state.start), state.mode, builderParams().lengthM, chk.lengthM);
+      els.name.value = state.autoName;
     }
     if (!els.country.value) guessCountry(state.start);
     updateSave();
@@ -289,7 +278,7 @@
       L.polygon(poly.points.map((p) => [p.lat, p.lon]), {
         color: isEnd ? (poly.order === 0 ? "#1b8a3a" : "#b3261e") : "#0a7",
         weight: 2, fillOpacity: 0.35, interactive: true,
-      }).bindTooltip(poly.name).addTo(courseLayer);
+      }).bindTooltip(escapeHtml(poly.name)).addTo(courseLayer);
     }
     L.polyline(c.path.map((p) => [p.lat, p.lon]), { color: bad ? "#c33" : "#0b3d91", weight: 4, opacity: 0.9 }).addTo(courseLayer);
     if (state.mode === "oab" && state.turnPoint) {
@@ -308,7 +297,14 @@
 
   function updateSave() {
     els.save.disabled = !canSave();
-    els.save.title = !state.signedIn ? "Sign in with intervals.icu to save" : "";
+    els.save.textContent = S.saveLabel(state.editingId);
+    els.save.title = !state.signedIn ? "Sign in with intervals.icu to save"
+      : state.editingId ? "Saves over the course you saved or opened. Clear to start a new one." : "";
+    const canDownload = S.downloadsAllowed(state.course, state.check);
+    els.downloads.forEach((b) => {
+      b.disabled = !canDownload;
+      b.title = canDownload ? "" : "Fix the problems listed above to download the course";
+    });
   }
 
   function currentCourse() {
@@ -323,19 +319,8 @@
     return c;
   }
 
-  function builderParams() {
-    return {
-      mode: state.mode,
-      start: state.start,
-      finish: state.mode === "finish" ? state.finish : null,
-      vias: state.vias,
-      lengthM: state.mode === "finish" ? null : requestedLength(),
-      direction: state.mode === "finish" ? null : els.direction.value,
-    };
-  }
-
   function download(kind) {
-    if (!state.course) return;
+    if (!S.downloadsAllowed(state.course, state.check)) return;
     const c = currentCourse();
     const safe = (c.name || "course").replace(/[^A-Za-z0-9_-]+/g, "_").slice(0, 60);
     const body = kind === "json" ? JSON.stringify(c, null, 2) + "\n" : kind === "kml" ? G.courseToKml(c) : G.courseToGpx(c);
@@ -366,10 +351,10 @@
     if (!canSave()) return;
     els.save.disabled = true;
     const payload = { course: currentCourse(), visibility: els.visibility.value, params: builderParams() };
-    const url = state.editingId ? `${API_BASE}/me/routes/${encodeURIComponent(state.editingId)}` : `${API_BASE}/me/routes`;
+    const req = S.saveRequest(state.editingId, API_BASE);
     try {
-      const res = await fetch(url, {
-        method: state.editingId ? "PUT" : "POST",
+      const res = await fetch(req.url, {
+        method: req.method,
         credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -527,15 +512,15 @@
   });
   els.retrace.addEventListener("click", retrace);
   els.clear.addEventListener("click", () => {
-    state.start = state.finish = null;
-    state.vias = [];
-    state.course = null;
-    els.name.value = "";
+    S.clearBuilder(state, els);
+    history.replaceState(null, "", `${location.pathname}${S.addressWithoutId(location.search)}${location.hash}`);
+    els.via.setAttribute("aria-pressed", "false");
+    map.getContainer().classList.remove("via-mode");
     retrace();
   });
   els.name.addEventListener("input", updateSave);
   els.save.addEventListener("click", save);
-  document.querySelectorAll("[data-download]").forEach((b) => b.addEventListener("click", () => download(b.dataset.download)));
+  els.downloads.forEach((b) => b.addEventListener("click", () => download(b.dataset.download)));
 
   // Test hook: lets the page's own tests read the built course without scraping the DOM.
   window.rownativeRouteBuilder = { state, retrace, map };
