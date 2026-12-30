@@ -59,7 +59,8 @@ as wide as the water (clamped to 20–300 m) and 15 m deep. A gate goes wherever
 would fall more than 0.2% short of the traced line, and at least every 500 m, so `distance_m`
 (the centroid chain, computed like `polygon_chain_length_m`) lands within 1% of the traced
 length and CrewNerd times through every bend. Where gates would overlap on a tight bend the
-depth shrinks first, then the width. On an out-and-back each lane has its own gates, from 1 m
+depth shrinks first; a gate that still doesn't fit moves to the nearest spot along the line
+where it does, between its neighbours, and is never narrowed (no mini gates on a lake). On an out-and-back each lane has its own gates, from 1 m
 off the centre line to twice the lane's offset (so up to 100 m wide on open water), a `Turn`
 gate beyond the stake and two gates either side of it on the turn. A course has at most 300
 gates: when a winding line needs more, the gates that cost least distance are dropped, and if

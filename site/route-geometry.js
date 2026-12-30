@@ -1252,13 +1252,15 @@ out geom;`;
   }
 
   /** Fit a gate that overlaps none placed so far: shrink depth, then width. */
+  /**
+   * A gate at p, as wide as asked, made shallower if it would overlap a placed gate. A gate
+   * that still doesn't fit is dropped (null), never narrowed: on a tight turn a narrow gate
+   * squeezed between two full-width ones is just a trap (courses#35 review). Its neighbours
+   * are close by, so the distance hardly changes.
+   */
   function fitGate(p, t, n, halfWidth, placed) {
     for (const depth of [GATE_DEPTH_M, 8, 4]) {
       const q = gateQuad(p, t, n, halfWidth, depth);
-      if (!overlapsAny(q, placed)) return q;
-    }
-    for (let h = halfWidth * 0.75; h >= GATE_MIN_HALF_M * 0.5; h *= 0.75) {
-      const q = gateQuad(p, t, n, h, 4);
       if (!overlapsAny(q, placed)) return q;
     }
     return null;
@@ -1293,12 +1295,22 @@ out geom;`;
     const polygons = [];
     const quads = [];
     const problems = [];
-    stations.forEach((si, k) => {
+    const gateAt = (si) => {
       const w = widthsAt(grid, dense, si);
       const half = Math.max(GATE_MIN_HALF_M, Math.min(GATE_MAX_HALF_M, Math.max(w.left, w.right) + 5));
+      return { w, half, q: fitGate(dense[si], w.t, w.n, half, quads) };
+    };
+    stations.forEach((si, k) => {
       const isEnd = k === 0 || k === stations.length - 1;
-      let q = fitGate(dense[si], w.t, w.n, half, quads);
+      let { w, half, q } = gateAt(si);
       if (!q && isEnd) q = gateQuad(dense[si], w.t, w.n, half, 4);
+      // A full-width gate that doesn't fit here may fit a little way along the line, between
+      // the gates either side: the nearest spot keeps the turn timed without a mini gate.
+      const prev = isEnd ? si : stations[k - 1], next = isEnd ? si : stations[k + 1];
+      for (let d = 1; !q && (si - d > prev || si + d < next); d++) {
+        if (si + d < next) q = gateAt(si + d).q;
+        if (!q && si - d > prev) q = gateAt(si - d).q;
+      }
       if (!q) { problems.push(si); return; }
       quads.push(q);
       polygons.push({ name: "", order: 0, points: q });
