@@ -330,6 +330,10 @@ aside#sidebar {
   background: #85c;
 }
 
+.map-legend .legend-dot.built-others {
+  background: #c7a6e8;
+}
+
 #map .leaflet-control-layers-high-contrast {
   display: flex;
   align-items: center;

@@ -1005,6 +1005,14 @@ class MockAPIRequestHandler(http.server.SimpleHTTPRequestHandler):
             "updatedAt": route["updatedAt"],
         }
 
+    def _handle_api_public_routes_list(self) -> bool:
+        """GET /api/routes: courses listed for everyone, as map entries (no gates, no owner)."""
+        listed = sorted((r for r in MOCK_ROUTES.values() if r["visibility"] == "public"), key=lambda r: r["updatedAt"], reverse=True)
+        keys = ("name", "country", "notes", "distance_m", "center_lat", "center_lon")
+        courses = [{"id": r["id"], **{k: r["course"].get(k) for k in keys}, "status": "built", "built": True, "visibility": "public"} for r in listed]
+        self._send_json({"courses": courses})
+        return True
+
     def _handle_api_me_routes_list(self) -> bool:
         if not _is_mock_signed_in(self.headers.get("Cookie")):
             self._send_json({"error": "Unauthorised"}, 401)
@@ -1027,8 +1035,8 @@ class MockAPIRequestHandler(http.server.SimpleHTTPRequestHandler):
             self._send_json({"error": "Not found"}, 404)
             return True
         visibility = data.get("visibility") or (existing or {}).get("visibility") or "private"
-        if visibility not in ("private", "link") and not (existing and existing["visibility"] == "submitted"):
-            self._send_json({"error": "visibility must be private or link"}, 400)
+        if visibility not in ("private", "link", "public") and not (existing and existing["visibility"] == "submitted"):
+            self._send_json({"error": "visibility must be private, link or public"}, 400)
             return True
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         if route_id is None:
@@ -1161,6 +1169,8 @@ class MockAPIRequestHandler(http.server.SimpleHTTPRequestHandler):
                 return self._handle_api_me_routes_save(m.group(1))
             if self.command == "DELETE":
                 return self._handle_api_me_routes_delete(m.group(1))
+        if path in ("/api/routes", "/api/routes/") and self.command == "GET":
+            return self._handle_api_public_routes_list()
         m = re.match(r"^/api/routes/([A-Za-z0-9_-]{1,128})(?:\.(json|kml|gpx))?/?$", path)
         if m and self.command == "GET":
             return self._handle_api_public_route(m.group(1), m.group(2) or "json")

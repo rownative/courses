@@ -12,7 +12,7 @@
 | `site/route-builder.js` | The page: map, controls, Overpass fetch, save. `RouteGeometry.planCourse` does all the planning; the page only gathers the clicks and shows the result. |
 | `site/route-builder-state.js` | The page's state rules, testable without a DOM: what Clear resets, the Save / Update label, the save request, when downloads are allowed. |
 | `site/my-routes.html` / `my-routes.js` | The rower's built courses: share, download, CrewNerd on or off, time a row, submit, delete. |
-| `site/built-courses.js` | The signed-in rower's own built courses on the map and in search (purple, with a **Built by me** filter). Nobody else's: a link course stays unlisted. |
+| `site/built-courses.js` | Built courses on the map and in search: the signed-in rower's own (purple), and the ones rowers listed for everyone (light purple), under one **Built courses** filter. A link course stays unlisted. |
 | `site/course-timing.js` | Course ids from a pasted link, and labels for timing a built course. |
 | `scripts/serve_dev.py` | Mocks the Worker's `/api/me/routes` and `/api/routes/{id}` for local work. |
 | `test/route-geometry.test.js` | Synthetic water plus recorded OSM crops in `test/fixtures/osm/`. |
@@ -89,10 +89,11 @@ saved course with the same rules before storing it.
 | Endpoint | Method | Auth | Description |
 | -------- | ------ | ---- | ----------- |
 | `/api/me/routes` | GET | Cookie / API key | `{ routes: [...] }` |
-| `/api/me/routes` | POST | Cookie | Body `{ course, visibility: "private"\|"link", params }`. Validated; returns `{ route }` |
+| `/api/me/routes` | POST | Cookie | Body `{ course, visibility: "private"\|"link"\|"public", params }`. Validated; returns `{ route }` |
 | `/api/me/routes/{id}` | GET / PUT / DELETE | Cookie | Read, update (`course`, `visibility`, `params`, `inCrewnerd`), delete. A submitted course keeps its course and visibility while its library PR is open or merged, and becomes private again if the PR is closed unmerged; it can always be deleted |
 | `/api/me/routes/{id}/submit` | POST | Cookie | Opens a library PR with the course JSON; returns `{ prUrl }` |
-| `/api/routes/{id}` | GET | — for `link`/`submitted`, owner for `private` | Course JSON, schema-identical to `courses/{id}.json`, `Access-Control-Allow-Origin: *` |
+| `/api/routes` | GET | — | Courses listed for everyone (`public`), as map entries: no gates, no athlete id |
+| `/api/routes/{id}` | GET | — for `link`/`public`/`submitted`, owner for `private` | Course JSON, schema-identical to `courses/{id}.json`, `Access-Control-Allow-Origin: *` |
 | `/api/routes/{id}.kml` / `.gpx` | GET | same | KML (generate_kml layout, gates plus `Path`) / GPX (path as a track) |
 | `/api/courses/{id}/calculate-time`, `/api/courses/{id}/course-times` | POST | Cookie | Also accept a built course id (`r-…`): my own, or one shared by link or submitted |
 

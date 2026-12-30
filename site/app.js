@@ -56,6 +56,8 @@
   // The signed-in rower's own built courses (r-... ids), from /api/me/routes.
   const Built = window.BuiltCourses;
   let builtRoutes = [];
+  // Courses rowers listed for everyone, from GET /api/routes (anyone, signed in or not).
+  let listedRoutes = [];
 
   // Elements
   let searchEl, countryFilter, distanceRange;
@@ -286,7 +288,7 @@
         })
         .then((data) => {
           courses = Array.isArray(data) ? data : (data?.courses && Array.isArray(data.courses) ? data.courses : []);
-          courses = Built.withBuiltCourses(courses, builtRoutes);
+          courses = Built.withBuiltCourses(courses, builtRoutes, listedRoutes);
           if (API_BASE && typeof API_BASE === "string" && API_BASE.startsWith("http")) {
             coursesBase = "https://raw.githubusercontent.com/rownative/courses/main/courses/";
           }
@@ -316,15 +318,26 @@
       });
   }
 
-  /** Put the rower's built courses on the map (or take them off when signed out). */
-  function setBuiltRoutes(routes) {
-    builtRoutes = routes;
-    courses = Built.withBuiltCourses(courses, builtRoutes);
+  /** Put built courses on the map: the rower's own (none when signed out) and the listed ones. */
+  function refreshBuiltCourses() {
+    const before = selectedId != null ? findCourseById(selectedId) : null;
+    courses = Built.withBuiltCourses(courses, builtRoutes, listedRoutes);
+    const after = selectedId != null ? findCourseById(selectedId) : null;
+    // A listed course turned out to be the rower's own (or the other way round): redraw it.
+    if (before && after && Built.isBuilt(before) && before.own !== after.own && !detailPanel.classList.contains("hidden")) {
+      showDetail(after.id);
+    }
     const country = countryFilter ? countryFilter.value : "";
     fillCountryFilter();
     if (countryFilter && [...countryFilter.options].some((o) => o.value === country)) countryFilter.value = country;
     renderMarkers(!!selectedId);
     applyCourseHashFromLocation();
+  }
+
+  function setBuiltRoutes(routes) {
+    builtRoutes = routes;
+    refreshBuiltCourses();
+    showBuiltControls();
   }
 
   function loadBuiltCourses() {
@@ -334,9 +347,21 @@
       .catch(() => setBuiltRoutes([]));
   }
 
-  function showBuiltControls(show) {
-    document.getElementById("filter-built-label")?.classList.toggle("hidden", !show);
-    document.getElementById("legend-built")?.classList.toggle("hidden", !show);
+  function loadListedCourses() {
+    return fetch(`${API_BASE}/routes`)
+      .then((r) => (r.ok ? r.json() : { courses: [] }))
+      .then((data) => { listedRoutes = Array.isArray(data.courses) ? data.courses : []; })
+      .catch(() => { listedRoutes = []; })
+      .then(() => { refreshBuiltCourses(); showBuiltControls(); });
+  }
+
+  /** The Built courses filter and legend entries, shown only when such courses are on the map. */
+  function showBuiltControls() {
+    const own = courses.some((c) => Built.isBuilt(c) && c.own);
+    const others = courses.some((c) => Built.isBuilt(c) && !c.own);
+    document.getElementById("filter-built-label")?.classList.toggle("hidden", !(own || others));
+    document.getElementById("legend-built")?.classList.toggle("hidden", !own);
+    document.getElementById("legend-built-others")?.classList.toggle("hidden", !others);
   }
 
   function renderLikedCourses() {
@@ -478,7 +503,7 @@
       const lon = c.center_lon;
       if (lat == null || lon == null) return;
       const liked = isSignedIn && userLiked.has(String(c.id));
-      const fillColor = Built.isBuilt(c) ? "#85c" : liked ? "#c66" : (c.status === "established" ? "#0a7" : "#fa0");
+      const fillColor = Built.isBuilt(c) ? (c.own ? "#85c" : "#c7a6e8") : liked ? "#c66" : (c.status === "established" ? "#0a7" : "#fa0");
       const m = L.circleMarker([lat, lon], {
         radius: 8,
         fillColor,
@@ -629,9 +654,11 @@
       : API_BASE
         ? `${API_BASE}/courses/${idPath}`
         : `${kmlBase}${idPath}.kml`;
-    const sharing = { private: "Only me", link: "Anyone with the link", submitted: "Submitted to the library" }[meta.visibility] || "";
-    const idLineHtml = built
+    const sharing = { private: "Only me", link: "Anyone with the link", public: "Everyone (listed on the map)", submitted: "Submitted to the library" }[meta.visibility] || "";
+    const idLineHtml = built && meta.own
       ? `<p class="course-id built"><strong>Built by you</strong> — ${escapeHtml(sharing)} — <code>${idHtml}</code> — <a href="my-routes.html">My courses</a></p>`
+      : built
+      ? `<p class="course-id built"><strong>Built by a rower</strong> with the route builder — <code>${idHtml}</code></p>`
       : `<p class="course-id"><strong>ID:</strong> <code>${idHtml}</code> — <code>courses/${idHtml}.json</code></p>`;
     // Likes are for library courses; built ones choose CrewNerd in My courses.
     const likeButtonHtml = isSignedIn && !built
@@ -661,7 +688,7 @@
         ${likeButtonHtml}
         ${calculateBtnHtml}
         ${createChallengeHtml}
-        ${built && meta.visibility !== "submitted" ? `<a href="${escapeHtml(builtUrls.edit)}" class="btn">Edit</a>` : ""}
+        ${built && meta.own && meta.visibility !== "submitted" ? `<a href="${escapeHtml(builtUrls.edit)}" class="btn">Edit</a>` : ""}
         ${isSignedIn && meta.status === 'provisional' ? `<a href="update.html?id=${idPath}" class="btn">Update with new KML</a>` : ''}
       </p>
       ${courseTimesSection}
@@ -1122,7 +1149,6 @@
         if (myTimesLink) myTimesLink.classList.toggle("hidden", !data.athleteId);
         const organiserLink = document.getElementById("organiser-link");
         if (organiserLink) organiserLink.classList.toggle("hidden", !(data.athleteId && data.isOrganizer));
-        showBuiltControls(!!data.athleteId);
         if (data.athleteId) loadBuiltCourses();
         else if (builtRoutes.length) setBuiltRoutes([]);
         renderMarkers(!!selectedId);
@@ -1133,7 +1159,6 @@
         athleteId = null;
         isOrganizer = false;
         showAuthError(e.message || "fetch failed");
-        showBuiltControls(false);
         if (builtRoutes.length) setBuiltRoutes([]);
         const legendLiked = document.getElementById("legend-liked");
         if (legendLiked) legendLiked.classList.add("hidden");
@@ -1230,6 +1255,7 @@
     bindUI();
     loadCourses().finally(() => {
       checkAuth();
+      loadListedCourses();
     });
   }
 
