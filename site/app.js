@@ -565,7 +565,7 @@
     const calculateBtnHtml = isSignedIn
       ? `<button type="button" class="btn calculate-time-btn" data-id="${idHtml}" data-name="${escapeHtml(meta.name)}">Calculate my time</button>`
       : "";
-    const createChallengeHtml = isOrganizer
+    const createChallengeHtml = Built.canCreateChallenge(meta, isOrganizer)
       ? `<a href="organiser.html?course=${idPath}" class="btn">Create challenge</a>`
       : "";
     const courseTimesSection = isSignedIn
