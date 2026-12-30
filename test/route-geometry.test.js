@@ -417,3 +417,48 @@ test("out-and-back gates on a lake span from the centre line to the bank", () =>
   assertLibraryClean(res.course);
   assertHonestDistance(res.course);
 });
+
+// ── Review fixes: via-points (courses#35) ────────────────────────────────────────
+function wideLake(halfM) {
+  const h = halfM || 200;
+  return G.parseOverpass({
+    elements: [{ type: "way", id: 1, tags: { natural: "water", water: "lake", name: "Wide Lake" }, geometry: [ll(0, -h), ll(3000, -h), ll(3000, h), ll(0, h), ll(0, -h)] }],
+  });
+}
+const missBy = (path, p) => G.pathMinDistanceM(path, p.lat, p.lon);
+
+test("start and finish: the line passes through a via-point on open water", () => {
+  const lake = wideLake();
+  const via = ll(1000, 150);
+  const plan = G.planCourse(lake, { mode: "finish", start: ll(200, 0), finish: ll(2000, 0), vias: [via] }, { id: "r-via", name: "Via", country: "GB" });
+  assert.equal(plan.ok, true, plan.error);
+  assert.ok(missBy(plan.course.path, via) <= 10, `missed by ${missBy(plan.course.path, via).toFixed(0)} m`);
+  assert.deepEqual(plan.check.errors, []);
+});
+
+test("start and length: the line goes through the via-points, then on for the rest of the length", () => {
+  const lake = wideLake();
+  const via = ll(800, 150);
+  const plan = G.planCourse(lake, { mode: "length", start: ll(300, 0), vias: [via], lengthM: 2000, direction: "E" }, { id: "r-vl", name: "VL", country: "GB" });
+  assert.equal(plan.ok, true, plan.error);
+  assert.ok(missBy(plan.course.path, via) <= 10, `missed by ${missBy(plan.course.path, via).toFixed(0)} m`);
+  assert.ok(Math.abs(plan.check.lengthM - 2000) <= 20, String(plan.check.lengthM));
+  assert.deepEqual(plan.check.errors, []);
+});
+
+test("out and back: the outbound leg goes through the via-points", () => {
+  const lake = wideLake();
+  const via = ll(800, 120);
+  const plan = G.planCourse(lake, { mode: "oab", start: ll(300, 0), vias: [via], lengthM: 3000, direction: "E" }, { id: "r-vo", name: "VO", country: "GB" });
+  assert.equal(plan.ok, true, plan.error);
+  assert.ok(missBy(plan.course.path, via) <= 60, `missed by ${missBy(plan.course.path, via).toFixed(0)} m`);
+  assert.ok(Math.abs(plan.check.lengthM - 3000) <= 30, String(plan.check.lengthM));
+  assert.deepEqual(plan.check.errors, []);
+});
+
+test("start and length: via-points further than the length are refused with a reason", () => {
+  const lake = wideLake();
+  const plan = G.planCourse(lake, { mode: "length", start: ll(300, 0), vias: [ll(2500, 0)], lengthM: 1000, direction: "E" }, {});
+  assert.equal(plan.ok, false);
+  assert.match(plan.error, /via-points.*further than the 1000 m/i);
+});

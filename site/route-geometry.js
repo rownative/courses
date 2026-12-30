@@ -52,6 +52,8 @@
   const LANE_GAP_M = 1;
   /** Angles round the stake turn (0 = outbound lane, PI/2 = past the stake) that get a gate. */
   const ARC_GATE_ANGLES = [Math.PI / 6, Math.PI / 3];
+  /** Never load water further than this around the points. */
+  const MAX_WATER_MARGIN_M = 20000;
   /** The outbound leg is traced this much longer than half the out-and-back. */
   const OAB_LEG_MARGIN_M = 60;
   const GATE_MIN_HALF_M = 10;
@@ -915,18 +917,18 @@ out geom;`;
    * points: [{lat, lon}] already snapped. Returns { ok, path, error }.
    */
   function tracePoints(grid, features, points) {
-    let cells = [];
+    let path = [];
     for (let k = 0; k < points.length - 1; k++) {
       const a = grid.cellOf(points[k]), b = grid.cellOf(points[k + 1]);
       if (a < 0 || b < 0) return { ok: false, error: "A point is outside the loaded water. Move it closer or reload." };
       const res = search(grid, a, b, {});
       if (res.parent[b] < 0 && a !== b) return { ok: false, error: explainNoRoute(grid, features, a, b) };
-      const leg = cellsToPath(grid, res.parent, b);
-      cells = cells.length ? cells.concat(leg.slice(1)) : leg;
+      // Smooth leg by leg, so string-pulling can't pull the line off a via-point (courses#35).
+      const leg = a === b ? [points[k], points[k + 1]] : smoothCells(grid, cellsToPath(grid, res.parent, b));
+      leg[0] = points[k];
+      leg[leg.length - 1] = points[k + 1];
+      path = path.length ? path.concat(leg.slice(1)) : leg;
     }
-    const path = smoothCells(grid, cells);
-    path[0] = points[0];
-    path[path.length - 1] = points[points.length - 1];
     return { ok: true, path };
   }
 
@@ -1291,15 +1293,108 @@ out geom;`;
   }
 
   /**
-   * Out-and-back of totalM from start: trace the outbound leg heading `direction`, then lay
-   * the lanes and the stake turn on it. When the water ends before the leg the tracer asked
-   * for (half the length plus a margin), the longest line that way is still tried: the turn
-   * only needs about half the length (worker#11, Brno reservoir).
+   * A line of lengthM from start heading `direction`, through the via-points first: trace
+   * start -> vias, then on from the last via-point for the rest of the length (courses#35).
+   * Returns traceLength's shape: { ok, path, error, maxLengthM }.
    */
-  function traceOutAndBack(grid, features, start, totalM, direction, meta) {
-    const out = traceLength(grid, features, start, totalM / 2 + OAB_LEG_MARGIN_M, direction);
-    if (!out.ok && !(out.path && out.maxLengthM > 0)) return { ok: false, error: out.error };
+  function traceThroughVias(grid, features, start, vias, lengthM, direction) {
+    if (!vias || !vias.length) return traceLength(grid, features, start, lengthM, direction);
+    const head = tracePoints(grid, features, [start].concat(vias));
+    if (!head.ok) return head;
+    const headM = pathLengthM(head.path);
+    if (headM >= lengthM) {
+      return { ok: false, maxLengthM: 0, error: `The via-points are further than the ${Math.round(lengthM)} m along the water (about ${Math.round(headM)} m). Move them closer or ask for more.` };
+    }
+    const tail = traceLength(grid, features, vias[vias.length - 1], lengthM - headM, direction);
+    if (!tail.ok && !tail.path) return tail;
+    const path = head.path.concat(tail.path.slice(1));
+    if (tail.ok) return { ok: true, path };
+    const maxLen = Math.floor(pathLengthM(path));
+    return { ok: false, path, maxLengthM: maxLen, error: `Past the last via-point the water ends after about ${maxLen} m in all, heading ${direction}. Try ${maxLen} m, or an out-and-back.` };
+  }
+
+  /**
+   * Out-and-back of totalM from start: trace the outbound leg heading `direction` (through
+   * any via-points), then lay the lanes and the stake turn on it. When the water ends before
+   * the leg the tracer asked for (half the length plus a margin), the longest line that way
+   * is still tried: the turn only needs about half the length (worker#11, Brno reservoir).
+   */
+  function traceOutAndBack(grid, features, start, totalM, direction, meta, vias) {
+    const out = traceThroughVias(grid, features, start, vias, totalM / 2 + OAB_LEG_MARGIN_M, direction);
+    if (!out.ok && !(out.path && out.maxLengthM > 0)) {
+      return { ok: false, error: out.error.replace(/Try \d+ m, or an out-and-back\./, "Try a shorter out-and-back.") };
+    }
     return buildOutAndBack(grid, features, out.path, totalM, meta);
+  }
+
+  /** How much water (m) to load around the points for these builder parameters. */
+  function waterMarginM(params) {
+    if (params.mode === "finish") return 1500;
+    const reach = params.mode === "oab" ? params.lengthM / 2 : params.lengthM;
+    return Math.min(MAX_WATER_MARGIN_M, reach * 0.75 + 1000);
+  }
+
+  /** The points the water must cover for these builder parameters. */
+  function planPoints(params) {
+    const pts = [params.start].concat(params.vias || []);
+    if (params.mode === "finish" && params.finish) pts.push(params.finish);
+    return pts;
+  }
+
+  class PlanError extends Error {}
+
+  function snapOrRefuse(grid, p, label) {
+    const s = snapToWater(grid, p);
+    if (!s) throw new PlanError(`The ${label} is not on rowable water: there is no water at least ${MIN_WATER_WIDTH_M} m wide within ${MAX_SNAP_M} m.`);
+    return s;
+  }
+
+  /**
+   * Everything the builder page does between "the points moved" and "show the review":
+   * snap the points, trace the line for the mode, lay the gates and run the realism checks.
+   *
+   * params: { mode: "finish" | "length" | "oab", start, finish, vias, lengthM, direction }
+   * meta:   { id, name, notes, country } for the course file
+   * opts.grid: a water grid that already covers the points (built here when absent)
+   *
+   * Returns { ok, course, check, warnings, turnPoint, start, startSnapM, finish } or
+   * { ok: false, error, start, startSnapM } with the snapped start when it got that far.
+   */
+  function planCourse(features, params, meta, opts) {
+    const o = opts || {};
+    const grid = o.grid || createWaterGrid(features, bboxAround(planPoints(params), waterMarginM(params) * 1.3));
+    const vias = params.vias || [];
+    let s0 = null;
+    try {
+      s0 = snapOrRefuse(grid, params.start, "start");
+      const viaPts = vias.map((v, i) => snapOrRefuse(grid, v, `via-point ${i + 1}`).point);
+      let res, finish = null, checkOpts = {};
+      if (params.mode === "finish") {
+        finish = snapOrRefuse(grid, params.finish, "finish").point;
+        const traced = tracePoints(grid, features, [s0.point].concat(viaPts, [finish]));
+        if (!traced.ok) throw new PlanError(traced.error);
+        res = buildCourse(grid, traced.path, meta);
+      } else if (params.mode === "length") {
+        const traced = traceThroughVias(grid, features, s0.point, viaPts, params.lengthM, params.direction);
+        if (!traced.ok) throw new PlanError(traced.error);
+        res = buildCourse(grid, traced.path, meta);
+      } else {
+        res = traceOutAndBack(grid, features, s0.point, params.lengthM, params.direction, meta, viaPts);
+        if (!res.ok) throw new PlanError(res.error);
+        checkOpts = { skipNear: [{ point: res.turnPoint, radius: STAKE_RADIUS_M * 3 }] };
+      }
+      const check = checkRoute(grid, features, res.course, checkOpts);
+      if (params.mode !== "finish" && Math.abs(check.lengthM - params.lengthM) > Math.max(10, params.lengthM * 0.01)) {
+        check.errors.push(`The traced length is ${Math.round(check.lengthM)} m, not the ${params.lengthM} m you asked for.`);
+      }
+      return {
+        ok: true, grid, course: res.course, check, warnings: res.warnings || [], turnPoint: res.turnPoint || null,
+        start: s0.point, startSnapM: s0.distM, finish,
+      };
+    } catch (e) {
+      if (!(e instanceof PlanError)) throw e;
+      return { ok: false, grid, error: e.message, start: s0 ? s0.point : null, startSnapM: s0 ? s0.distM : null };
+    }
   }
 
   /** "6.12 km": one-decimal-or-better kilometres for messages, rounded down. */
@@ -1552,6 +1647,8 @@ ${trkpts.join("\n")}
     tracePoints, traceLength, resample, cutAt,
     // course
     buildCourse, buildOutAndBack, traceOutAndBack, checkRoute, courseName,
+    // the whole builder step
+    planCourse, planPoints, waterMarginM,
     // downloads
     courseToKml, courseToGpx,
     bboxAround, bboxContains,
