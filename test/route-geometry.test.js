@@ -726,3 +726,39 @@ test("the page offers out and back round a turn point", () => {
   const js = fs.readFileSync(path.join(ROOT, "site", "route-builder.js"), "utf8");
   assert.match(js, /Click the turn point/);
 });
+
+/** The sharpest change of heading along a path, in degrees, measured over about 15 m either side. */
+function sharpestTurnDeg(p) {
+  const c = [0];
+  for (let i = 1; i < p.length; i++) c.push(c[i - 1] + G.distLL(p[i - 1], p[i]));
+  const k = Math.cos((p[0].lat * Math.PI) / 180);
+  const xy = (q) => [q.lon * 111320 * k, q.lat * 111320];
+  let worst = 0, a = 0, b = 0;
+  for (let i = 0; i < p.length; i++) {
+    while (c[i] - c[a] > 15) a++;
+    while (b < p.length - 1 && c[b] - c[i] < 15) b++;
+    if (c[i] - c[a] < 10 || c[b] - c[i] < 10) continue;
+    const A = xy(p[a]), B = xy(p[i]), C = xy(p[b]);
+    const u = [B[0] - A[0], B[1] - A[1]], v = [C[0] - B[0], C[1] - B[1]];
+    const cos = (u[0] * v[0] + u[1] * v[1]) / Math.hypot(...u) / Math.hypot(...v);
+    worst = Math.max(worst, (Math.acos(Math.max(-1, Math.min(1, cos))) * 180) / Math.PI);
+  }
+  return worst;
+}
+
+test("a via-point off the line doesn't make the line hook back to reach it (#48)", () => {
+  // Brno positions with one via-point 50-80 m off the line: each used to turn back by 70-90 degrees.
+  const f = loadFixture("brno-reservoir.json");
+  const cases = [
+    { finish: { lat: 49.238721, lon: 16.508859 }, via: { lat: 49.245789, lon: 16.500238 } },
+    { finish: { lat: 49.238721, lon: 16.508859 }, via: { lat: 49.244768, lon: 16.498689 } },
+    { finish: { lat: 49.241481, lon: 16.505335 }, via: { lat: 49.247023, lon: 16.49833 } },
+  ];
+  for (const c of cases) {
+    const r = G.planCourse(f, { mode: "finish", start: BRNO_START, finish: c.finish, vias: [c.via] }, { id: "r-48", name: "Brno", country: "Czechia" });
+    assert.equal(r.ok, true, r.error);
+    assert.deepEqual(r.check.errors, []);
+    assert.ok(sharpestTurnDeg(r.course.path) < 60, `turns ${sharpestTurnDeg(r.course.path).toFixed(0)} degrees`);
+    assert.ok(G.pathMinDistanceM(r.course.path, c.via.lat, c.via.lon) < 15, "still passes the via-point");
+  }
+});

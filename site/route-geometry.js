@@ -869,10 +869,18 @@ out geom;`;
    * rounded turns; then resample every PATH_STEP_M. On wide water that gives long straights
    * and distinct turns; on a river the clearance it must keep makes the line follow the bends.
    */
-  function smoothCells(grid, cells) {
+  /** taper: { start, end } — that end of the cells is a via-point (see below). */
+  function smoothCells(grid, cells, taper) {
     if (cells.length < 3) return cells.map((i) => grid.cellCentre(i));
     // Corners sit on the middle of the water, so straights between them can swing wide.
-    const mid = cells.map((c, k) => (k === 0 || k === cells.length - 1 ? c : climbToMiddle(grid, c)));
+    // Near a via-point end a corner may climb only as far as it is from the via-point, so the
+    // line eases out to the point instead of reaching the middle and hooking back (courses#48).
+    const o = taper || {};
+    const along = [0];
+    for (let k = 1; k < cells.length; k++) along.push(along[k - 1] + distLL(grid.cellCentre(cells[k - 1]), grid.cellCentre(cells[k])));
+    const total = along[along.length - 1];
+    const climbLimit = (k) => Math.min(o.start ? along[k] : Infinity, o.end ? total - along[k] : Infinity);
+    const mid = cells.map((c, k) => (k === 0 || k === cells.length - 1 ? c : climbToMiddle(grid, c, climbLimit(k))));
     const pts = mid.map((i) => grid.cellCentre(i));
     const need = mid.map((i) => Math.max(MIN_CLEARANCE_M, Math.min(grid.clear[i], BANK_CLEARANCE_M) * KEEP_CLEARANCE));
     const corners = [pts[0]];
@@ -891,10 +899,10 @@ out geom;`;
     return resampleOnWater(grid, roundCorners(grid, corners), PATH_STEP_M);
   }
 
-  /** Walk uphill on clearance from cell i (towards the middle of the water), up to CENTRE_CLIMB_M. */
-  function climbToMiddle(grid, i) {
+  /** Walk uphill on clearance from cell i (towards the middle of the water), up to CENTRE_CLIMB_M or maxM. */
+  function climbToMiddle(grid, i, maxM) {
     const { cols, rows, clear, blocked } = grid;
-    const maxSteps = Math.ceil(CENTRE_CLIMB_M / grid.S);
+    const maxSteps = Math.ceil(Math.min(CENTRE_CLIMB_M, maxM == null ? Infinity : maxM) / grid.S);
     let cur = i;
     for (let step = 0; step < maxSteps; step++) {
       const c = cur % cols, r = (cur - c) / cols;
@@ -1042,7 +1050,8 @@ out geom;`;
       const res = search(grid, a, b, {});
       if (res.parent[b] < 0 && a !== b) return { ok: false, error: explainNoRoute(grid, features, a, b) };
       // Smooth leg by leg, so string-pulling can't pull the line off a via-point (courses#35).
-      const leg = a === b ? [points[k], points[k + 1]] : smoothCells(grid, cellsToPath(grid, res.parent, b));
+      const taper = { start: k > 0, end: k < points.length - 2 };
+      const leg = a === b ? [points[k], points[k + 1]] : smoothCells(grid, cellsToPath(grid, res.parent, b), taper);
       leg[0] = points[k];
       leg[leg.length - 1] = points[k + 1];
       path = path.length ? path.concat(leg.slice(1)) : leg;
