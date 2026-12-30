@@ -514,6 +514,8 @@ out geom;`;
   const invMercLon = (x) => deg(x / EARTH_RADIUS);
   const invMercLat = (y) => deg(2 * Math.atan(Math.exp(y / EARTH_RADIUS)) - Math.PI / 2);
 
+  const EDT_INF = 1e20; // "no land seen yet" in the distance transform
+
   /** 1-D squared Euclidean distance transform (Felzenszwalb & Huttenlocher). */
   function edt1d(f, n, d, v, z) {
     let k = 0;
@@ -538,6 +540,86 @@ out geom;`;
     }
   }
 
+  /** Scanline fill one area's rings together (even-odd, so islands stay land). */
+  function fillArea(rings, water, cols, rows) {
+    const edges = [];
+    let y0 = Infinity, y1 = -Infinity;
+    for (const pts of rings) {
+      for (let i = 0; i < pts.length - 1; i++) {
+        const p = pts[i], q = pts[i + 1];
+        if (p.y === q.y) continue;
+        edges.push(p.y < q.y ? [p.x, p.y, q.x, q.y] : [q.x, q.y, p.x, p.y]);
+        y0 = Math.min(y0, p.y, q.y);
+        y1 = Math.max(y1, p.y, q.y);
+      }
+    }
+    const r0 = Math.max(0, Math.floor(y0)), r1 = Math.min(rows - 1, Math.ceil(y1));
+    const xs = [];
+    for (let r = r0; r <= r1; r++) {
+      const yc = r + 0.5;
+      xs.length = 0;
+      for (const e of edges) {
+        if (yc < e[1] || yc >= e[3]) continue;
+        xs.push(e[0] + ((yc - e[1]) * (e[2] - e[0])) / (e[3] - e[1]));
+      }
+      xs.sort((a1, b1) => a1 - b1);
+      for (let i = 0; i + 1 < xs.length; i += 2) {
+        const c0 = Math.max(0, Math.ceil(xs[i] - 0.5)), c1 = Math.min(cols - 1, Math.floor(xs[i + 1] - 0.5));
+        for (let c = c0; c <= c1; c++) water[r * cols + c] = 1;
+      }
+    }
+  }
+
+  /**
+   * Visit every cell within halfM of a polyline (in grid coordinates), calling
+   * fn(cellIndex, distanceM). skip(x, y) leaves out sample points along the line.
+   */
+  function stampLine(pts, halfM, S, cols, rows, fn, skip) {
+    const rCells = Math.max(0.5, halfM / S);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p = pts[i], q = pts[i + 1];
+      const len = Math.hypot(q.x - p.x, q.y - p.y);
+      const steps = Math.max(1, Math.ceil(len * 2));
+      for (let s = 0; s <= steps; s++) {
+        const x = p.x + ((q.x - p.x) * s) / steps, y = p.y + ((q.y - p.y) * s) / steps;
+        const ri = Math.ceil(rCells);
+        if (x < -ri - 1 || y < -ri - 1 || x > cols + ri + 1 || y > rows + ri + 1) continue;
+        if (skip && skip(x, y)) continue;
+        for (let dy = -ri; dy <= ri; dy++) {
+          for (let dx = -ri; dx <= ri; dx++) {
+            const c = Math.floor(x) + dx, r = Math.floor(y) + dy;
+            if (c < 0 || r < 0 || c >= cols || r >= rows) continue;
+            const dd = Math.hypot(c + 0.5 - x, r + 0.5 - y);
+            if (dd <= rCells) fn(r * cols + c, dd * S);
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Squared distance, in cells, from every cell to the nearest land cell centre (exact
+   * Euclidean distance transform, two 1-D passes).
+   */
+  function landDistance2(water, cols, rows) {
+    const n = cols * rows;
+    const d2 = new Float64Array(n);
+    for (let i = 0; i < n; i++) d2[i] = water[i] ? EDT_INF : 0;
+    const mx = Math.max(cols, rows);
+    const f = new Float64Array(mx), d = new Float64Array(mx), v = new Int32Array(mx), z = new Float64Array(mx + 1);
+    for (let c = 0; c < cols; c++) {
+      for (let r = 0; r < rows; r++) f[r] = d2[r * cols + c];
+      edt1d(f, rows, d, v, z);
+      for (let r = 0; r < rows; r++) d2[r * cols + c] = d[r];
+    }
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) f[c] = d2[r * cols + c];
+      edt1d(f, cols, d, v, z);
+      for (let c = 0; c < cols; c++) d2[r * cols + c] = d[c];
+    }
+    return d2;
+  }
+
   /**
    * Rasterise the water inside bbox. Each cell holds whether it is water and its clearance:
    * the distance in metres to the nearest bank. Dams, weirs and waterfalls are marked blocked.
@@ -560,36 +642,7 @@ out geom;`;
     const toXY = (p) => ({ x: (mercX(p.lon) * k - minX) / S, y: (maxY - mercY(p.lat) * k) / S });
     const toLL = (cx, cy) => ({ lat: invMercLat((maxY - cy * S) / k), lon: invMercLon((minX + cx * S) / k) });
 
-    // Scanline fill each area's rings together (even-odd, so islands stay land).
-    for (const a of features.areas) {
-      const edges = [];
-      let y0 = Infinity, y1 = -Infinity;
-      for (const ring of a.rings) {
-        const pts = ring.map(toXY);
-        for (let i = 0; i < pts.length - 1; i++) {
-          const p = pts[i], q = pts[i + 1];
-          if (p.y === q.y) continue;
-          edges.push(p.y < q.y ? [p.x, p.y, q.x, q.y] : [q.x, q.y, p.x, p.y]);
-          y0 = Math.min(y0, p.y, q.y);
-          y1 = Math.max(y1, p.y, q.y);
-        }
-      }
-      const r0 = Math.max(0, Math.floor(y0)), r1 = Math.min(rows - 1, Math.ceil(y1));
-      const xs = [];
-      for (let r = r0; r <= r1; r++) {
-        const yc = r + 0.5;
-        xs.length = 0;
-        for (const e of edges) {
-          if (yc < e[1] || yc >= e[3]) continue;
-          xs.push(e[0] + ((yc - e[1]) * (e[2] - e[0])) / (e[3] - e[1]));
-        }
-        xs.sort((a1, b1) => a1 - b1);
-        for (let i = 0; i + 1 < xs.length; i += 2) {
-          const c0 = Math.max(0, Math.ceil(xs[i] - 0.5)), c1 = Math.min(cols - 1, Math.floor(xs[i + 1] - 0.5));
-          for (let c = c0; c <= c1; c++) water[r * cols + c] = 1;
-        }
-      }
-    }
+    for (const a of features.areas) fillArea(a.rings.map((ring) => ring.map(toXY)), water, cols, rows);
 
     // Waterway lines become corridors as wide as their width tag (or a typical width), except
     // where they run inside a mapped water area: there the area's banks decide (courses#35).
@@ -602,32 +655,10 @@ out geom;`;
       }
       return false;
     };
-    const stampLine = (coords, halfM, fn, skip) => {
-      const pts = coords.map(toXY);
-      const rCells = Math.max(0.5, halfM / S);
-      for (let i = 0; i < pts.length - 1; i++) {
-        const p = pts[i], q = pts[i + 1];
-        const len = Math.hypot(q.x - p.x, q.y - p.y);
-        const steps = Math.max(1, Math.ceil(len * 2));
-        for (let s = 0; s <= steps; s++) {
-          const x = p.x + ((q.x - p.x) * s) / steps, y = p.y + ((q.y - p.y) * s) / steps;
-          const ri = Math.ceil(rCells);
-          if (x < -ri - 1 || y < -ri - 1 || x > cols + ri + 1 || y > rows + ri + 1) continue;
-          if (skip && skip(x, y)) continue;
-          for (let dy = -ri; dy <= ri; dy++) {
-            for (let dx = -ri; dx <= ri; dx++) {
-              const c = Math.floor(x) + dx, r = Math.floor(y) + dy;
-              if (c < 0 || r < 0 || c >= cols || r >= rows) continue;
-              const dd = Math.hypot(c + 0.5 - x, r + 0.5 - y);
-              if (dd <= rCells) fn(r * cols + c, dd * S);
-            }
-          }
-        }
-      }
-    };
+    const stamp = (coords, halfM, fn, skip) => stampLine(coords.map(toXY), halfM, S, cols, rows, fn, skip);
     for (const l of features.lines) {
       const w = lineWidthM(l.tags);
-      stampLine(l.coords, w / 2, (i, dM) => {
+      stamp(l.coords, w / 2, (i, dM) => {
         water[i] = 1;
         lineClear[i] = Math.max(lineClear[i], w / 2 - dM);
       }, inArea);
@@ -636,35 +667,20 @@ out geom;`;
     // but crews pass them by locking through, which checkRoute warns about: let the line
     // through the water around a lock.
     const lockPass = new Uint8Array(n);
-    for (const l of features.locks) stampLine(l.coords.length === 1 ? [l.coords[0], l.coords[0]] : l.coords, LOCK_PASS_M, (i) => { lockPass[i] = 1; });
+    for (const l of features.locks) stamp(l.coords.length === 1 ? [l.coords[0], l.coords[0]] : l.coords, LOCK_PASS_M, (i) => { lockPass[i] = 1; });
     for (const b of features.barriers) {
       if (b.coords.length === 1) {
-        stampLine([b.coords[0], b.coords[0]], 8, (i) => { blocked[i] = 1; });
+        stamp([b.coords[0], b.coords[0]], 8, (i) => { blocked[i] = 1; });
       } else {
-        stampLine(b.coords, Math.max(S, 4, b.alongM || 0), (i) => { blocked[i] = 1; });
+        stamp(b.coords, Math.max(S, 4, b.alongM || 0), (i) => { blocked[i] = 1; });
       }
     }
 
-    // Exact distance transform: squared cell distance to the nearest land cell centre.
-    const INF = 1e20;
-    const d2 = new Float64Array(n);
-    for (let i = 0; i < n; i++) d2[i] = water[i] ? INF : 0;
-    const mx = Math.max(cols, rows);
-    const f = new Float64Array(mx), d = new Float64Array(mx), v = new Int32Array(mx), z = new Float64Array(mx + 1);
-    for (let c = 0; c < cols; c++) {
-      for (let r = 0; r < rows; r++) f[r] = d2[r * cols + c];
-      edt1d(f, rows, d, v, z);
-      for (let r = 0; r < rows; r++) d2[r * cols + c] = d[r];
-    }
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) f[c] = d2[r * cols + c];
-      edt1d(f, cols, d, v, z);
-      for (let c = 0; c < cols; c++) d2[r * cols + c] = d[c];
-    }
+    const d2 = landDistance2(water, cols, rows);
     const clear = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       if (!water[i]) continue;
-      const e = d2[i] >= INF ? Math.max(cols, rows) * S : Math.sqrt(d2[i]) * S - S / 2;
+      const e = d2[i] >= EDT_INF ? Math.max(cols, rows) * S : Math.sqrt(d2[i]) * S - S / 2;
       clear[i] = Math.max(e, lineClear[i], S / 2, lockPass[i] ? MIN_CLEARANCE_M : 0);
     }
 
@@ -1299,29 +1315,50 @@ out geom;`;
    * (radius >= STAKE_RADIUS_M) and come back on the other side to the start.
    * Returns { ok, course, path, warnings, error }.
    */
+  /**
+   * One side's lane offset from the centre line at each station of an out-and-back: the
+   * middle of that side's water, at most OAB_LANE_MAX_M out and never within 5 m of the bank.
+   * Each lane's gates span from the centre line to twice the offset, so wide water gets wide,
+   * forgiving gates (worker#11). Eroded (window minimum) then averaged, so the lane is smooth
+   * and never further out than the bank allows. W[i] is widthsAt's { left, right }.
+   */
+  function laneOffsets(W, side) {
+    const raw = W.map((w) => Math.max(2, Math.min(OAB_LANE_MAX_M, w[side] / 2, w[side] - 5)));
+    const win = 12;
+    const lo = raw.map((_, i) => {
+      let m = Infinity;
+      for (let k = Math.max(0, i - win); k <= Math.min(raw.length - 1, i + win); k++) m = Math.min(m, raw[k]);
+      return m;
+    });
+    return lo.map((_, i) => {
+      let s = 0, c = 0;
+      for (let k = Math.max(0, i - win); k <= Math.min(lo.length - 1, i + win); k++) { s += lo[k]; c++; }
+      return s / c;
+    });
+  }
+
+  /**
+   * A gate on the stake turn of an out-and-back, at angle a round the turn point (0 = the
+   * outbound lane, pi/2 = beyond the stake, pi = the return lane). Pushed into quads when it fits.
+   */
+  function stakeArcGate(A, laneOut, laneBack, a, quads) {
+    const lane = Math.cos(a) >= 0 ? laneOut : laneBack;
+    const f = localFrame(A.T);
+    const across = Math.cos(a) * lane, along = Math.sin(a) * A.r;
+    const p = f.toLL(across * A.n.x + along * A.t.x, across * A.n.y + along * A.t.y);
+    const dx = -Math.sin(a) * lane * A.n.x + Math.cos(a) * A.r * A.t.x, dy = -Math.sin(a) * lane * A.n.y + Math.cos(a) * A.r * A.t.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const tg = { x: dx / len, y: dy / len };
+    const q = fitGate(p, tg, { x: tg.y, y: -tg.x }, Math.max(4, Math.min(lane, A.r) * 0.5), quads);
+    if (q) quads.push(q);
+    return q;
+  }
+
   function buildOutAndBack(grid, features, outPath, totalM, meta) {
     const dense = resample(outPath, 5);
     // Lane offsets from the centre line, either side, smoothed along the path.
     const W = dense.map((_, i) => widthsAt(grid, dense, i));
-    const laneOf = (side) => {
-      // Middle of that side's water, at most OAB_LANE_MAX_M out, and never within 5 m of the
-      // bank. Each lane's gates span from the centre line to twice the lane offset, so wide
-      // water gets wide, forgiving gates (worker#11).
-      const raw = W.map((w) => Math.max(2, Math.min(OAB_LANE_MAX_M, w[side] / 2, w[side] - 5)));
-      // Erode (window minimum) then average: smooth, and never further out than the bank allows.
-      const win = 12;
-      const lo = raw.map((_, i) => {
-        let m = Infinity;
-        for (let k = Math.max(0, i - win); k <= Math.min(raw.length - 1, i + win); k++) m = Math.min(m, raw[k]);
-        return m;
-      });
-      return lo.map((_, i) => {
-        let s = 0, c = 0;
-        for (let k = Math.max(0, i - win); k <= Math.min(lo.length - 1, i + win); k++) { s += lo[k]; c++; }
-        return s / c;
-      });
-    };
-    const laneR = laneOf("right"), laneL = laneOf("left");
+    const laneR = laneOffsets(W, "right"), laneL = laneOffsets(W, "left");
     const offset = (i, d) => {
       const f = localFrame(dense[i]);
       const n = W[i].n;
@@ -1396,18 +1433,7 @@ out geom;`;
     }
     // Gates on the stake turn either side of the stake gate, so the gate-to-gate distance
     // follows the turn instead of cutting across it.
-    const arcGate = (a) => {
-      const lane = Math.cos(a) >= 0 ? laneR[endIdx] : laneL[endIdx];
-      const f = localFrame(A.T);
-      const across = Math.cos(a) * lane, along = Math.sin(a) * A.r;
-      const p = f.toLL(across * A.n.x + along * A.t.x, across * A.n.y + along * A.t.y);
-      const dx = -Math.sin(a) * lane * A.n.x + Math.cos(a) * A.r * A.t.x, dy = -Math.sin(a) * lane * A.n.y + Math.cos(a) * A.r * A.t.y;
-      const len = Math.hypot(dx, dy) || 1;
-      const tg = { x: dx / len, y: dy / len };
-      const q = fitGate(p, tg, { x: tg.y, y: -tg.x }, Math.max(4, Math.min(lane, A.r) * 0.5), quads);
-      if (q) quads.push(q);
-      return q;
-    };
+    const arcGate = (a) => stakeArcGate(A, laneR[endIdx], laneL[endIdx], a, quads);
     const arcOut = ARC_GATE_ANGLES.map((a) => arcGate(a)).filter(Boolean);
     const arcBack = ARC_GATE_ANGLES.map((a) => arcGate(Math.PI - a)).filter(Boolean).reverse();
     const polygons = [];
@@ -1586,38 +1612,23 @@ out geom;`;
     return false;
   }
 
-  /**
-   * The courses #34 table: { errors, warnings, bridges }. errors refuse saving.
-   * skipLandCheck: indices of path points allowed off the water (the stake arc on narrow water).
-   */
-  function checkRoute(grid, features, course, opts) {
-    const o = opts || {};
-    const path = course.path || [];
-    const errors = [], warnings = [], bridges = [];
-    const len = pathLengthM(path);
-    if (len < MIN_COURSE_LENGTH_M) errors.push(`The course is ${Math.round(len)} m long; the minimum is ${MIN_COURSE_LENGTH_M} m.`);
-    if (len > MAX_COURSE_LENGTH_M) errors.push(`The course is ${Math.round(len)} m long; the maximum is ${MAX_COURSE_LENGTH_M / 1000} km.`);
+  /** The names of the gates either side of a point on the path, as "Gate 3 and Gate 4". */
+  function gatesAround(polys, point) {
+    let nearestIdx = 0, bd = Infinity;
+    polys.forEach((g, k) => { const d = distLL(polygonCentroid(g.points), point); if (d < bd) { bd = d; nearestIdx = k; } });
+    return `${polys[Math.max(0, nearestIdx - 1)].name} and ${polys[Math.min(polys.length - 1, nearestIdx + 1)].name}`;
+  }
 
-    // Every point on water, wide enough, clear of the banks.
-    const polys = course.polygons || [];
-    const gateNear = (idx) => {
-      const p = path[idx];
-      let before = polys[0] && polys[0].name, after = polys[polys.length - 1] && polys[polys.length - 1].name, bd = Infinity;
-      // Gates are in rowing order along the path: find the gate pair either side.
-      const cs = polys.map((g) => polygonCentroid(g.points));
-      let nearestIdx = 0;
-      cs.forEach((c, k) => { const d = distLL(c, p); if (d < bd) { bd = d; nearestIdx = k; } });
-      before = polys[Math.max(0, nearestIdx - 1)].name;
-      after = polys[Math.min(polys.length - 1, nearestIdx + 1)].name;
-      return `${before} and ${after}`;
-    };
-    // On a long request the tracing grid is coarse (9 m cells for 10 km), too coarse to see
-    // a 3 m stream or a narrow neck: check the line on fine grids around it (courses#35).
-    const fine = o.fineGrids || [];
+  /**
+   * Walk the line every half cell and find the first point off the water and the first point
+   * where the water is too narrow. On a long request the tracing grid is coarse (9 m cells for
+   * 10 km), too coarse to see a 3 m stream or a narrow neck, so fine grids around the line are
+   * used where given (courses#35). Returns { dense, landAt, narrowAt } (indices into dense, or -1).
+   */
+  function findWaterProblems(grid, path, fine, skip) {
     const gridAt = (p) => fine.find((g) => g.contains(p)) || grid;
     let landAt = -1, narrowAt = -1;
     const dense = resample(path, Math.max(1.5, (fine.length ? MIN_CELL_M : grid.S) / 2));
-    const skip = o.skipNear || [];
     for (let i = 0; i < dense.length; i++) {
       const p = dense[i];
       if (skip.some((s) => distLL(s.point, p) <= s.radius)) continue;
@@ -1631,20 +1642,22 @@ out geom;`;
         if (w.left + w.right + g.S / 2 < MIN_WATER_WIDTH_M) narrowAt = i;
       }
     }
-    if (landAt >= 0) {
-      const p = dense[landAt];
-      let k = 0, bd = Infinity;
-      path.forEach((q, j) => { const d = distLL(p, q); if (d < bd) { bd = d; k = j; } });
-      errors.push(`The line leaves the water between ${gateNear(k)}, at ${describePlace(features, p)}.`);
-    }
-    if (narrowAt >= 0) errors.push(`The water is narrower than ${MIN_WATER_WIDTH_M} m at ${describePlace(features, dense[narrowAt])}.`);
+    return { dense, landAt, narrowAt };
+  }
 
+  /** Dams, weirs, waterfalls and culverts the line crosses or runs along. */
+  function barrierErrors(features, path) {
+    const errors = [];
     for (const b of features.barriers) {
       const hit = b.coords.length === 1 ? path.some((p) => distLL(p, b.coords[0]) <= 12)
         : crossesLine(path, b.coords) || (b.alongM > 0 && path.some((p) => nearLine(p, b.coords, b.alongM)));
       if (hit) errors.push(`The line crosses a ${b.kind}${b.name ? ` ("${b.name}")` : ""} at ${describePlace(features, b.coords[0])}.`);
     }
-    // Lock chambers and their gates are several OSM objects: one warning, one name per lock.
+    return errors;
+  }
+
+  /** One warning for every lock on the line. Chambers and gates are several OSM objects: one name per lock. */
+  function lockWarnings(features, path) {
     const lockHits = [];
     for (const l of features.locks) {
       const hit = l.coords.length === 1 ? path.some((p) => distLL(p, l.coords[0]) <= 15) : crossesLine(path, l.coords) || path.some((p) => nearLine(p, l.coords, 8));
@@ -1655,16 +1668,25 @@ out geom;`;
       const near = lockHits.find((h) => distLL(h.at, at) < 120);
       if (near) { if (!near.label && label) near.label = label; } else lockHits.push({ at, label });
     }
-    if (lockHits.length) {
-      const names = lockHits.map((h) => h.label || `near ${h.at.lat.toFixed(5)}, ${h.at.lon.toFixed(5)}`);
-      warnings.push(`The line goes through ${lockHits.length === 1 ? "a lock" : `${lockHits.length} locks`} (${names.join("; ")}): you'll have to lock through.`);
-    }
-    const seenBridge = new Set();
+    if (!lockHits.length) return [];
+    const names = lockHits.map((h) => h.label || `near ${h.at.lat.toFixed(5)}, ${h.at.lon.toFixed(5)}`);
+    return [`The line goes through ${lockHits.length === 1 ? "a lock" : `${lockHits.length} locks`} (${names.join("; ")}): you'll have to lock through.`];
+  }
+
+  /** Names of the bridges the line passes under, each once. */
+  function bridgesCrossed(features, path) {
+    const names = [];
     for (const b of features.bridges) {
       if (!crossesLine(path, b.coords)) continue;
       const nm = b.name || (b.tags.railway ? "railway bridge" : "unnamed bridge");
-      if (!seenBridge.has(nm)) { seenBridge.add(nm); bridges.push(nm); }
+      if (!names.includes(nm)) names.push(nm);
     }
+    return names;
+  }
+
+  /** A warning for each restricted area (boat=no, access=no, military, nature reserve) the line enters. */
+  function restrictionWarnings(features, path) {
+    const warnings = [];
     for (const r of features.restrictions) {
       const inside = r.rings.length
         ? path.some((p) => r.rings.filter((ring) => pointInPolygonLL(p, ring)).length % 2 === 1)
@@ -1674,6 +1696,36 @@ out geom;`;
       const tag = t.boat === "no" ? "boat=no" : t.access === "no" ? "access=no" : t.landuse === "military" ? "landuse=military" : "leisure=nature_reserve";
       warnings.push(`Part of the line is in restricted water${r.name ? ` (${r.name})` : ""}: OSM tags it ${tag}. Check local rules before rowing it.`);
     }
+    return warnings;
+  }
+
+  /**
+   * The courses #34 table: { errors, warnings, bridges, lengthM }. errors refuse saving.
+   * opts.fineGrids: fine water grids along the line (fineGridsAlong); opts.skipNear:
+   * [{ point, radius }] circles the land check leaves out (the stake arc on narrow water).
+   */
+  function checkRoute(grid, features, course, opts) {
+    const o = opts || {};
+    const path = course.path || [];
+    const polys = course.polygons || [];
+    const errors = [], warnings = [];
+    const len = pathLengthM(path);
+    if (len < MIN_COURSE_LENGTH_M) errors.push(`The course is ${Math.round(len)} m long; the minimum is ${MIN_COURSE_LENGTH_M} m.`);
+    if (len > MAX_COURSE_LENGTH_M) errors.push(`The course is ${Math.round(len)} m long; the maximum is ${MAX_COURSE_LENGTH_M / 1000} km.`);
+
+    // Every point on water, wide enough, clear of the banks.
+    const { dense, landAt, narrowAt } = findWaterProblems(grid, path, o.fineGrids || [], o.skipNear || []);
+    if (landAt >= 0) {
+      const p = dense[landAt];
+      let k = 0, bd = Infinity;
+      path.forEach((q, j) => { const d = distLL(p, q); if (d < bd) { bd = d; k = j; } });
+      errors.push(`The line leaves the water between ${gatesAround(polys, path[k])}, at ${describePlace(features, p)}.`);
+    }
+    if (narrowAt >= 0) errors.push(`The water is narrower than ${MIN_WATER_WIDTH_M} m at ${describePlace(features, dense[narrowAt])}.`);
+
+    errors.push(...barrierErrors(features, path));
+    warnings.push(...lockWarnings(features, path), ...restrictionWarnings(features, path));
+    const bridges = bridgesCrossed(features, path);
     if (polys.length > MAX_GATES) {
       errors.push(`The course needs ${polys.length} gates to follow its bends; a course can have at most ${MAX_GATES}. Make it shorter or pick straighter water.`);
     }
@@ -1682,6 +1734,7 @@ out geom;`;
     else v.warnings.forEach((w) => errors.push(`Course file check: ${w}`));
     return { errors, warnings, bridges, lengthM: len };
   }
+
 
   // ── Downloads ──────────────────────────────────────────────────────────────────
   function xmlEscape(s) {
