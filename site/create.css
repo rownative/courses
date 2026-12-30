@@ -318,3 +318,13 @@
   word-break: break-all;
   color: #1a3a4a;
 }
+
+/* My courses: CrewNerd choice, timing a shared course, the timing dialog */
+.route-crewnerd { display: block; margin-top: 0.35rem; font-size: 0.9em; }
+.time-shared { margin-top: 1.5rem; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.time-shared label { flex-basis: 100%; font-weight: 600; }
+.time-shared input { flex: 1 1 18rem; padding: 0.4rem; }
+.time-dialog { max-width: 28rem; width: calc(100% - 2rem); border: 1px solid #ccd; border-radius: 8px; padding: 1rem 1.25rem; }
+.time-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+.time-dialog select { width: 100%; margin: 0.35rem 0 0.75rem; padding: 0.35rem; }
+.time-dialog label { display: block; }

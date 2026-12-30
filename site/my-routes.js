@@ -1,5 +1,6 @@
 /**
- * My courses (my-routes.html): list, share, download, submit and delete built courses.
+ * My courses (my-routes.html): list, share, download, submit and delete built courses, choose
+ * which go to CrewNerd, and time a row on one (yours, or one shared with you by link).
  */
 (function () {
   "use strict";
@@ -8,6 +9,7 @@
   const statusEl = document.getElementById("routes-status");
   const listEl = document.getElementById("routes");
   const appendDev = window.rownativeAppendToHref || ((h) => h);
+  const T = window.CourseTiming;
 
   const fmtLen = (m) => (m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${Math.round(m)} m`);
 
@@ -70,8 +72,31 @@
     }
     if (route.prUrl) shareCell.push(el("a", { class: "route-link", href: route.prUrl, target: "_blank", rel: "noopener", text: "Library pull request" }));
 
+    const crewnerd = el("input", { type: "checkbox", "aria-label": `${c.name} in CrewNerd` });
+    crewnerd.checked = route.inCrewnerd !== false;
+    crewnerd.addEventListener("change", async () => {
+      try {
+        await api(`/me/routes/${encodeURIComponent(route.id)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ inCrewnerd: crewnerd.checked }),
+        });
+        route.inCrewnerd = crewnerd.checked;
+        setStatus(`${c.name} ${crewnerd.checked ? "goes" : "no longer goes"} to CrewNerd with your liked courses.`);
+      } catch (e) {
+        crewnerd.checked = !crewnerd.checked;
+        setStatus(`Could not change the CrewNerd setting: ${e.message}`, true);
+      }
+    });
+    shareCell.push(el("label", { class: "route-crewnerd" }, [crewnerd, " In CrewNerd"]));
+
     const actions = [];
-    actions.push(el("a", { class: "btn", href: appendDev(`create.html?id=${encodeURIComponent(route.id)}`), text: "Edit" }));
+    const timeBtn = el("button", { type: "button", class: "btn", text: "Calculate my time" });
+    timeBtn.addEventListener("click", () => openTimeDialog(route.id, c.name));
+    actions.push(timeBtn);
+    if (route.visibility !== "submitted") {
+      actions.push(el("a", { class: "btn btn-secondary", href: appendDev(`create.html?id=${encodeURIComponent(route.id)}`), text: "Edit" }));
+    }
     ["json", "kml", "gpx"].forEach((ext) => {
       actions.push(el("a", { class: "btn btn-secondary", href: publicUrl(route.id, ext === "json" ? "" : `.${ext}`), download: `${route.id}.${ext}`, text: ext.toUpperCase() }));
     });
@@ -92,20 +117,22 @@
         }
       });
       actions.push(submit);
-      const del = el("button", { type: "button", class: "btn btn-secondary", text: "Delete" });
-      del.addEventListener("click", async () => {
-        if (!window.confirm(`Delete "${c.name}"? This can't be undone.`)) return;
-        try {
-          await api(`/me/routes/${encodeURIComponent(route.id)}`, { method: "DELETE" });
-          current = current.filter((r) => r.id !== route.id);
-          render(current);
-          setStatus(`${c.name} was deleted.`);
-        } catch (e) {
-          setStatus(`Not deleted: ${e.message}`, true);
-        }
-      });
-      actions.push(del);
     }
+    // A submitted course can be deleted too: that removes your copy, the library PR stays.
+    const del = el("button", { type: "button", class: "btn btn-secondary", text: "Delete" });
+    del.addEventListener("click", async () => {
+      const what = route.visibility === "submitted" ? `Delete your copy of "${c.name}"? Its library pull request stays open for review.` : `Delete "${c.name}"? This can't be undone.`;
+      if (!window.confirm(what)) return;
+      try {
+        await api(`/me/routes/${encodeURIComponent(route.id)}`, { method: "DELETE" });
+        current = current.filter((r) => r.id !== route.id);
+        render(current);
+        setStatus(`${c.name} was deleted. Times you saved on it stay in My times.`);
+      } catch (e) {
+        setStatus(`Not deleted: ${e.message}`, true);
+      }
+    });
+    actions.push(del);
 
     return el("tr", { "data-route-id": route.id }, [
       el("td", {}, [el("strong", { text: c.name }), el("div", { text: `${c.country} · ${(c.polygons || []).length} gates` })]),
@@ -130,6 +157,102 @@
     listEl.appendChild(table);
   }
 
+  // ── Calculate my time ────────────────────────────────────────────────────────
+  const dlg = {
+    root: document.getElementById("time-dialog"), title: document.getElementById("time-dialog-title"),
+    activity: document.getElementById("time-activity"), result: document.getElementById("time-result"),
+    calc: document.getElementById("time-calc"), save: document.getElementById("time-save"), close: document.getElementById("time-close"),
+  };
+  let timing = null; // { courseId, result }
+
+  async function openTimeDialog(courseId, name) {
+    timing = { courseId, result: null };
+    dlg.title.textContent = `Calculate my time on ${name}`;
+    dlg.result.textContent = "";
+    dlg.save.classList.add("hidden");
+    dlg.calc.disabled = true;
+    dlg.activity.textContent = "";
+    dlg.activity.appendChild(el("option", { value: "", text: "Loading…" }));
+    dlg.root.showModal();
+    try {
+      const { activities } = await api("/me/activities");
+      dlg.activity.textContent = "";
+      dlg.activity.appendChild(el("option", { value: "", text: (activities || []).length ? "Select a workout…" : "No on-the-water rows in the last month" }));
+      for (const a of activities || []) {
+        const date = a.start_date_local ? a.start_date_local.slice(0, 10) : "";
+        const opt = el("option", { value: a.id, text: date ? `${date} — ${a.name || "Untitled"}` : a.name || "Untitled" });
+        opt.dataset.date = date;
+        opt.dataset.name = a.name || "";
+        dlg.activity.appendChild(opt);
+      }
+      dlg.calc.disabled = false;
+    } catch (e) {
+      dlg.result.textContent = `Could not load your workouts: ${e.message}`;
+    }
+  }
+
+  async function postJson(url, body) {
+    const res = await fetch(url, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    return data;
+  }
+
+  dlg.calc.addEventListener("click", async () => {
+    const activityId = dlg.activity.value;
+    if (!activityId || !timing) return;
+    dlg.calc.disabled = true;
+    dlg.result.textContent = "Calculating…";
+    dlg.save.classList.add("hidden");
+    try {
+      const data = await postJson(T.timingUrls(API_BASE, timing.courseId).calculate, { activityId });
+      timing.result = data;
+      if (data.valid) {
+        dlg.result.textContent = `Time: ${T.formatTime(data.timeS)}`;
+        dlg.save.classList.remove("hidden");
+      } else {
+        const missed = data.gateDiagnostics && data.gateDiagnostics.gates ? data.gateDiagnostics.gates.filter((g) => !g.passed).map((g) => g.name) : [];
+        dlg.result.textContent = data.gateDiagnostics && data.gateDiagnostics.reason === "no_gates"
+          ? "This row doesn't pass any of the course's gates."
+          : `This row didn't pass every gate in order${missed.length ? ` (missed: ${missed.join(", ")})` : ""}.`;
+      }
+    } catch (e) {
+      dlg.result.textContent = `Could not calculate: ${e.message}`;
+    } finally {
+      dlg.calc.disabled = false;
+    }
+  });
+
+  dlg.save.addEventListener("click", async () => {
+    const r = timing && timing.result;
+    if (!r || !r.valid) return;
+    const opt = dlg.activity.options[dlg.activity.selectedIndex];
+    dlg.save.disabled = true;
+    try {
+      await postJson(T.timingUrls(API_BASE, timing.courseId).save, {
+        activityId: dlg.activity.value, timeS: r.timeS, distanceM: r.distanceM, validationNote: r.validationNote || "",
+        workoutDate: (opt && opt.dataset.date) || undefined, workoutName: (opt && opt.dataset.name) || undefined,
+      });
+      dlg.result.textContent = `Saved ${T.formatTime(r.timeS)}. It's in My times.`;
+      dlg.save.classList.add("hidden");
+    } catch (e) {
+      dlg.result.textContent = `Not saved: ${e.message}`;
+    } finally {
+      dlg.save.disabled = false;
+    }
+  });
+
+  dlg.close.addEventListener("click", () => dlg.root.close());
+
+  const shared = document.getElementById("time-shared");
+  shared.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const id = T.routeIdFromInput(document.getElementById("time-shared-input").value);
+    if (!id) { setStatus("Paste the course's link (…/api/routes/r-…) or its r-… id.", true); return; }
+    setStatus("");
+    openTimeDialog(id, "a shared course");
+  });
+
   async function init() {
     let me = { athleteId: null };
     try { me = await api("/me"); } catch (e) { /* signed out */ }
@@ -145,6 +268,7 @@
       listEl.appendChild(el("p", { class: "routes-empty" }, [el("a", { href: "/oauth/authorize", text: "Sign in with intervals.icu" }), " to see the courses you built."]));
       return;
     }
+    shared.classList.remove("hidden");
     try {
       const data = await api("/me/routes");
       current = data.routes || [];

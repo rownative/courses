@@ -39,14 +39,32 @@
 
   <main class="routes-page">
     <h2>My courses</h2>
-    <p>Courses you made with the <a href="create.html">route builder</a>. They sync to CrewNerd with your liked courses.
+    <p>Courses you made with the <a href="create.html">route builder</a>. They sync to CrewNerd with your liked courses unless you untick <strong>In CrewNerd</strong>.
+      <strong>Calculate my time</strong> times a row on one of them, as on the map.
       <strong>Only me</strong> keeps a course private; <strong>Anyone with the link</strong> lets your crew, or another app such as VirtualRow, open it by its link.
       <strong>Submit</strong> proposes it for the public library.</p>
     <div id="routes-status" role="status" aria-live="polite"></div>
     <div id="routes"></div>
+    <form id="time-shared" class="time-shared hidden">
+      <label for="time-shared-input">Time a course someone shared with you</label>
+      <input id="time-shared-input" type="text" placeholder="Paste its link or r-… id" autocomplete="off" />
+      <button type="submit" class="btn btn-secondary">Calculate my time</button>
+    </form>
+    <dialog id="time-dialog" class="time-dialog" aria-labelledby="time-dialog-title">
+      <h3 id="time-dialog-title">Calculate my time</h3>
+      <label for="time-activity">Workout (on-the-water rows from the last month)</label>
+      <select id="time-activity"><option value="">Loading…</option></select>
+      <p id="time-result" role="status" aria-live="polite"></p>
+      <div class="builder-row">
+        <button type="button" id="time-calc" class="btn" disabled>Calculate</button>
+        <button type="button" id="time-save" class="btn hidden">Save time</button>
+        <button type="button" id="time-close" class="btn btn-secondary">Close</button>
+      </div>
+    </dialog>
   </main>
 
   <script src="api-config.js"></script>
+  <script src="course-timing.js"></script>
   <script src="my-routes.js"></script>
   <script src="nav.js"></script>
 </body>

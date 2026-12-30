@@ -358,7 +358,12 @@ class MockAPIRequestHandler(http.server.SimpleHTTPRequestHandler):
         # Normalize keys to match worker response (snake_case from DB)
         out = []
         for t in MOCK_COURSE_TIMES:
-            out.append({
+            extra = {}
+            cid = str(t.get("course_id"))
+            if cid.startswith("r-"):
+                route = MOCK_ROUTES.get(cid)
+                extra = {"courseName": route["course"]["name"], "courseChanged": False} if route else {"courseDeleted": True}
+            out.append({**extra,
                 "id": t.get("id"),
                 "activity_id": t.get("activity_id"),
                 "course_id": t.get("course_id"),
@@ -995,6 +1000,7 @@ class MockAPIRequestHandler(http.server.SimpleHTTPRequestHandler):
             "course": route["course"],
             "params": route.get("params"),
             "prUrl": route.get("prUrl"),
+            "inCrewnerd": route.get("inCrewnerd", True),
             "createdAt": route["createdAt"],
             "updatedAt": route["updatedAt"],
         }
@@ -1048,6 +1054,7 @@ class MockAPIRequestHandler(http.server.SimpleHTTPRequestHandler):
             "course": course,
             "params": data.get("params", (existing or {}).get("params")),
             "prUrl": (existing or {}).get("prUrl"),
+            "inCrewnerd": data.get("inCrewnerd", (existing or {}).get("inCrewnerd", True)),
             "createdAt": (existing or {}).get("createdAt", now),
             "updatedAt": now,
         }
@@ -1073,9 +1080,6 @@ class MockAPIRequestHandler(http.server.SimpleHTTPRequestHandler):
         route = MOCK_ROUTES.get(route_id)
         if not route:
             self._send_json({"error": "Not found"}, 404)
-            return True
-        if route["visibility"] == "submitted":
-            self._send_json({"error": "Submitted courses can't be deleted here"}, 409)
             return True
         del MOCK_ROUTES[route_id]
         self._send_json({"deleted": route_id})
@@ -1177,10 +1181,10 @@ class MockAPIRequestHandler(http.server.SimpleHTTPRequestHandler):
         m = re.match(r"^/api/rowers/courses/(\d+)/(follow|unfollow)/?$", path)
         if m and self.command == "POST":
             return self._handle_api_rowers_follow_unfollow(m.group(1), m.group(2))
-        m = re.match(r"^/api/courses/(\d+)/calculate-time/?$", path)
+        m = re.match(r"^/api/courses/(\d+|r-[A-Za-z0-9_-]{1,64})/calculate-time/?$", path)
         if m and self.command == "POST":
             return self._handle_api_courses_calculate_time(m.group(1))
-        m = re.match(r"^/api/courses/(\d+)/course-times/?$", path)
+        m = re.match(r"^/api/courses/(\d+|r-[A-Za-z0-9_-]{1,64})/course-times/?$", path)
         if m and self.command == "POST":
             return self._handle_api_courses_course_times(m.group(1))
         if path in ("/api/courses/submit", "/api/courses/submit/"):
