@@ -8,6 +8,9 @@ on:
       - "site/**"
       - "test/**"
       - "pytest.ini"
+      - "package.json"
+      - "package-lock.json"
+      - "playwright.config.js"
       - ".github/workflows/test.yml"
   pull_request:
     paths:
@@ -15,6 +18,9 @@ on:
       - "site/**"
       - "test/**"
       - "pytest.ini"
+      - "package.json"
+      - "package-lock.json"
+      - "playwright.config.js"
       - ".github/workflows/test.yml"
 
 permissions:
@@ -54,3 +60,41 @@ jobs:
 
       - name: Run site tests
         run: node --test test/*.test.js
+
+  e2e:
+    # End-to-end browser tests (courses#55): the site served by scripts/serve_dev.py with its mock
+    # API; Leaflet, map tiles, Overpass and course files are answered locally, so no live calls.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run end-to-end tests
+        run: npx playwright test
+
+      - name: Upload screenshots and traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-results
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 14

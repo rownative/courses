@@ -205,3 +205,8 @@ _site/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# End-to-end tests (npm run test:e2e)
+node_modules/
+test-results/
+playwright-report/

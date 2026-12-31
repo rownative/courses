@@ -136,3 +136,32 @@ class RouteBuilderMockTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChallengeMockTests(unittest.TestCase):
+    """The dev server's mock of challenges (challenges.html, organiser.html)."""
+
+    setUp = RouteBuilderMockTests.setUp
+    tearDown = RouteBuilderMockTests.tearDown
+    request = RouteBuilderMockTests.request
+
+    def test_a_new_challenge_does_not_take_a_sample_challenge_id(self):
+        import json
+
+        status, _, data = self.request("GET", "/api/challenges?status=active", signed_in=False)
+        self.assertEqual(status, 200)
+        listed = json.loads(data)
+        samples = {c["id"] for c in (listed.get("challenges", listed) if isinstance(listed, dict) else listed)}
+        self.assertIn("mock-ch-1", samples)
+
+        client = http.client.HTTPConnection(*self.server.server_address, timeout=5)
+        body = json.dumps({"name": "New one", "courseId": "142", "rowStart": "2027-01-01T00:00:00", "rowEnd": "2027-01-02T00:00:00", "submitEnd": "2027-01-03T00:00:00"})
+        client.request("POST", "/api/organiser/challenges", body=body, headers={"Content-Type": "application/json", "Cookie": "rn_mock_signed_in=1; rn_mock_organizer=1"})
+        res = client.getresponse()
+        created = json.loads(res.read())
+        client.close()
+        self.assertIn(res.status, (200, 201), created)
+        self.assertNotIn(created["id"], {"mock-ch-1", "mock-ch-2", "mock-ch-3"})
+
+        status, _, data = self.request("GET", "/api/challenges/mock-ch-1", signed_in=False)
+        self.assertEqual(json.loads(data)["name"], "Charles River March Speed Order")

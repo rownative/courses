@@ -179,7 +179,9 @@ MOCK_COURSE_TIMES = []  # type: list[dict]
 MOCK_COURSE_TIME_ID = 1
 MOCK_CHALLENGES = []  # type: list[dict]
 MOCK_CHALLENGE_RESULTS = []  # type: list[dict]
-MOCK_CHALLENGE_ID = 1
+# New challenges are numbered after the sample ones (mock-ch-1 to mock-ch-3), so one never
+# replaces a sample on its page.
+MOCK_CHALLENGE_ID = 100
 MOCK_RESULT_ID = 1
 MOCK_COURSE_PATHS = {}  # (challenge id, result id) -> public synthetic segment
 MOCK_STANDARD_COLLECTIONS = []  # type: list[dict]

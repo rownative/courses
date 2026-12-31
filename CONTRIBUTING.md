@@ -133,6 +133,18 @@ Then open http://localhost:8080/. You can:
 
 Mock data is in-memory and resets when you restart the server. Use `--no-build` to skip regenerating the index and KML on startup.
 
+### End-to-end tests
+
+`test/e2e/` holds Playwright tests of what a visitor, rower and organiser do on the site: the map, search and layers, Create, My courses, My times, challenges and the other pages. They run against `serve_dev.py` and its mock API. Leaflet comes from `node_modules`, map tiles are blank, Overpass is answered from the recorded replies in `test/fixtures/osm/`, and any other request that would leave localhost fails the test.
+
+```bash
+npm ci
+npx playwright install chromium
+npm run test:e2e
+```
+
+The tests start their own server on port 8099 (`E2E_PORT` changes it). Specs for behaviour still in open pull requests are wrapped in `pending()` and skipped until the PR merges; set `E2E_PENDING=1` to run them on a branch that has those PRs merged. A failing run in CI uploads its screenshots and traces as the `e2e-results` artifact. A flaky spec is fixed, not retried.
+
 ### Local development with real Worker
 
 To test against the real Cloudflare Worker (e.g. real OAuth, real challenges, real course times):
