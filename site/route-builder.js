@@ -192,8 +192,14 @@
     state.snapNote = plan.startSnapM > 0.5 ? `snapped ${Math.round(plan.startSnapM)} m onto the water` : "on the water";
     const where = placeName(state.start);
     if (where) state.snapNote += ` (${where})`;
-    const flow = G.flowDirectionAt(state.features, state.start);
-    els.flowHint.textContent = flow ? `Downstream here follows ${flow.name || "the mapped waterway"}.` : "No mapped river flows past the start: pick a compass direction.";
+    const d = S.directionChoices(G.flowChoiceAt(state.features, state.start), els.direction.value);
+    for (const o of els.direction.querySelectorAll('option[value="upstream"], option[value="downstream"]')) o.disabled = d.flowDisabled;
+    els.flowHint.textContent = d.hint;
+    if (d.value !== els.direction.value) {
+      els.direction.value = d.value;
+      return true;
+    }
+    return false;
   }
 
   let traceSeq = 0;
@@ -221,7 +227,8 @@
       const meta = { name: els.name.value.trim(), notes: els.notes.value.trim(), country: els.country.value };
       const plan = G.planCourse(state.features, params, meta, { grid: state.grid });
       if (seq !== traceSeq) return;
-      noteSnap(plan);
+      // Upstream/downstream picked where they don't work: switched to a compass point, so trace again (#43).
+      if (noteSnap(plan) && modeInfo().usesLength) return retrace();
       if (!plan.ok) throw new Error(plan.error);
       if (plan.finish) state.finish = plan.finish;
       state.course = plan.course;

@@ -1062,12 +1062,33 @@ out geom;`;
           bestD = d;
           const a = f.toXY(l.coords[i]), b = f.toXY(l.coords[i + 1]);
           const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-          best = { x: (b.x - a.x) / len, y: (b.y - a.y) / len, name: l.name };
+          best = { x: (b.x - a.x) / len, y: (b.y - a.y) / len, name: l.name, tags: l.tags };
         }
       }
     }
     return best;
   }
+
+  /**
+   * Whether upstream/downstream mean anything at p (#43). They come from the direction the
+   * nearest OSM waterway line is drawn, so they are offered only on a river: not where there is
+   * no line, nor on a canal or tidal water, where the drawing direction need not be any real flow.
+   * Returns { available, reason: null | "none" | "canal" | "tidal", flow } (flow as flowDirectionAt).
+   */
+  function flowChoiceAt(features, p, maxM) {
+    const flow = flowDirectionAt(features, p, maxM);
+    if (!flow) return { available: false, reason: "none", flow: null };
+    const t = flow.tags || {};
+    if (t.waterway === "canal") return { available: false, reason: "canal", flow };
+    if (t.waterway === "tidal_channel" || t.tidal === "yes") return { available: false, reason: "tidal", flow };
+    return { available: true, reason: null, flow };
+  }
+
+  const FLOW_REFUSAL = {
+    none: "No mapped river flows past the start, so upstream/downstream is unknown here. Pick a compass direction instead.",
+    canal: "The start is on a canal, where the way the map draws it needn't be any real flow, so upstream/downstream isn't offered. Pick a compass direction instead.",
+    tidal: "The start is on tidal water, where the flow turns with the tide, so upstream/downstream isn't offered. Pick a compass direction instead.",
+  };
 
   const COMPASS = { N: 0, NE: 45, E: 90, SE: 135, S: 180, SW: 225, W: 270, NW: 315 };
 
@@ -1084,8 +1105,9 @@ out geom;`;
     const frame = localFrame(start);
     let dir = null, useDeparture = false;
     if (direction === "upstream" || direction === "downstream") {
-      const flow = flowDirectionAt(features, start);
-      if (!flow) return { ok: false, error: "No mapped river or canal flows past the start, so upstream/downstream is unknown here. Pick a compass direction instead." };
+      const choice = flowChoiceAt(features, start);
+      if (!choice.available) return { ok: false, error: FLOW_REFUSAL[choice.reason] };
+      const flow = choice.flow;
       dir = direction === "downstream" ? flow : { x: -flow.x, y: -flow.y };
       useDeparture = true;
     } else {
@@ -1884,7 +1906,7 @@ ${trkpts.join("\n")}
     // validator port
     validateCourse, courseWarnings, polygonChainLengthM, haversineM, distLL, pathLengthM, pathMinDistanceM, polygonsOverlap,
     // OSM + raster
-    buildOverpassQuery, parseOverpass, assembleRings, createWaterGrid, snapToWater, flowDirectionAt, describePlace,
+    buildOverpassQuery, parseOverpass, assembleRings, createWaterGrid, snapToWater, flowDirectionAt, flowChoiceAt, describePlace,
     // tracing
     tracePoints, traceLength, resample, cutAt,
     // course

@@ -61,5 +61,34 @@
     return !!(course && check && check.errors.length === 0);
   }
 
-  return { COURSE_FIELDS, clearBuilder, addressWithoutId, saveLabel, saveRequest, downloadsAllowed };
+  const COMPASS_POINTS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+
+  /**
+   * The direction list for a start (#43), from route-geometry's flowChoiceAt: whether upstream and
+   * downstream are disabled, the value to show (moved to a compass point if they are), and the hint.
+   * On a canal or tidal water the compass point nearest the chosen way along the drawn line is picked.
+   */
+  function directionChoices(choice, current) {
+    const flow = choice && choice.flow;
+    if (choice && choice.available) {
+      return { flowDisabled: false, value: current, hint: `Downstream here follows ${flow.name || "the mapped waterway"}.` };
+    }
+    const reason = (choice && choice.reason) || "none";
+    let value = current;
+    if (current === "upstream" || current === "downstream") {
+      if (flow) {
+        const s = current === "upstream" ? -1 : 1;
+        const deg = ((Math.atan2(s * flow.x, s * flow.y) * 180) / Math.PI + 360) % 360;
+        value = COMPASS_POINTS[Math.round(deg / 45) % 8];
+      } else value = "N";
+    }
+    const hint = {
+      none: "No mapped river flows past the start: pick a compass direction.",
+      canal: "On a canal the map's drawing direction needn't be any real flow: pick a compass direction.",
+      tidal: "On tidal water the flow turns with the tide: pick a compass direction.",
+    }[reason];
+    return { flowDisabled: true, value, hint };
+  }
+
+  return { COURSE_FIELDS, clearBuilder, addressWithoutId, saveLabel, saveRequest, downloadsAllowed, directionChoices };
 });
