@@ -1325,6 +1325,7 @@ out geom;`;
   /**
    * Out-and-back of totalM: row out along `outPath` keeping to one side, round a stake
    * (radius >= STAKE_RADIUS_M) and come back on the other side to the start.
+   * opts.keep: "right" (the default) or "left", the side of the water each way (#37).
    * Returns { ok, course, path, warnings, error }.
    */
   /**
@@ -1371,10 +1372,16 @@ out geom;`;
    * totalM, the turn goes where the whole row is totalM long; with totalM null, at the end of
    * outPath (a turn point the rower chose, such as a real buoy).
    */
-  function buildOutAndBack(grid, features, outPath, totalM, meta) {
+  function buildOutAndBack(grid, features, outPath, totalM, meta, opts) {
     const dense = resample(outPath, 5);
-    // Lane offsets from the centre line, either side, smoothed along the path.
-    const W = dense.map((_, i) => widthsAt(grid, dense, i));
+    // Lane offsets from the centre line, either side, smoothed along the path. laneR is the
+    // outbound lane and laneL the return; keeping left mirrors everything across the line, so
+    // `side` flips the normal and the two lanes swap sides.
+    const keepLeft = !!(opts && opts.keep === "left");
+    const W = dense.map((_, i) => {
+      const w = widthsAt(grid, dense, i);
+      return keepLeft ? { left: w.right, right: w.left, t: w.t, n: { x: -w.n.x, y: -w.n.y } } : w;
+    });
     const laneR = laneOffsets(W, "right"), laneL = laneOffsets(W, "left");
     const offset = (i, d) => {
       const f = localFrame(dense[i]);
@@ -1499,12 +1506,12 @@ out geom;`;
    * the leg the tracer asked for (half the length plus a margin), the longest line that way
    * is still tried: the turn only needs about half the length (worker#11, Brno reservoir).
    */
-  function traceOutAndBack(grid, features, start, totalM, direction, meta, vias) {
+  function traceOutAndBack(grid, features, start, totalM, direction, meta, vias, opts) {
     const out = traceThroughVias(grid, features, start, vias, totalM / 2 + OAB_LEG_MARGIN_M, direction);
     if (!out.ok && !(out.path && out.maxLengthM > 0)) {
       return { ok: false, error: out.error.replace(/Try \d+ m, or an out-and-back\./, "Try a shorter out-and-back.") };
     }
-    return buildOutAndBack(grid, features, out.path, totalM, meta);
+    return buildOutAndBack(grid, features, out.path, totalM, meta, opts);
   }
 
   /** How much water (m) to load around the points for these builder parameters. */
@@ -1580,11 +1587,11 @@ out geom;`;
         const turn = snapOrRefuse(grid, params.turn, "turn point").point;
         const out = tracePoints(grid, features, [s0.point].concat(viaPts, [turn]));
         if (!out.ok) throw new PlanError(out.error);
-        res = buildOutAndBack(grid, features, out.path, null, meta);
+        res = buildOutAndBack(grid, features, out.path, null, meta, { keep: params.keep });
         if (!res.ok) throw new PlanError(res.error);
         checkOpts = { skipNear: [{ point: res.turnPoint, radius: STAKE_RADIUS_M * 3 }] };
       } else {
-        res = traceOutAndBack(grid, features, s0.point, params.lengthM, params.direction, meta, viaPts);
+        res = traceOutAndBack(grid, features, s0.point, params.lengthM, params.direction, meta, viaPts, { keep: params.keep });
         if (!res.ok) throw new PlanError(res.error);
         checkOpts = { skipNear: [{ point: res.turnPoint, radius: STAKE_RADIUS_M * 3 }] };
       }
