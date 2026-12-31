@@ -55,6 +55,7 @@
   let highContrastMode = false;
   // The signed-in rower's own built courses (r-... ids), from /api/me/routes.
   const Built = window.BuiltCourses;
+  const Panel = window.RownativeCoursePanel;
   let builtRoutes = [];
 
   // Elements
@@ -153,6 +154,11 @@
     if (!selectedId || !detailPanel || detailPanel.classList.contains("hidden")) return;
     const c = findCourseById(selectedId);
     if (!c) return;
+    // Drawn before sign-in was known (a course opened from a link): draw it again (courses#61).
+    if (Panel.panelNeedsRedraw(detailContent.dataset.auth, isSignedIn, isOrganizer)) {
+      showDetail(selectedId);
+      return;
+    }
     const sid = String(selectedId);
     const liked = userLiked.has(sid);
     const likeBtn = detailContent && detailContent.querySelector(".like-btn");
@@ -593,6 +599,7 @@
     `;
 
     detailContent.innerHTML = html;
+    detailContent.dataset.auth = Panel.panelAuthKey(isSignedIn, isOrganizer);
 
     const likeBtn = detailContent.querySelector(".like-btn");
     if (likeBtn) {
