@@ -38,7 +38,10 @@
    had, capped at 50 m, so a lake gives long straights and a river keeps to its middle. The
    corners left are rounded over 25 m and the line is resampled every 15 m on the water.
 5. **Via-points** work in every mode: the line goes start, via-points, then finish, or on
-   for the rest of the length, or out to the turn.
+   for the rest of the length, or out to the turn. The line approaches and leaves each
+   via-point on straights from as far back as the water allows (up to 200 m) and rounds its
+   corner within 8 m of the point, and it comes in to the finish on a straight, so it doesn't
+   keep to the middle and then make a spur out to the point and back (#48).
 6. **Length mode** grows a shortest-path tree from the start, picks the branch that leaves the
    start upstream or downstream (from the way direction of the nearest river or canal) or in a
    compass direction, and cuts it at exactly the requested length. If the water runs out first

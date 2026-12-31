@@ -762,3 +762,28 @@ test("a via-point off the line doesn't make the line hook back to reach it (#48)
     assert.ok(G.pathMinDistanceM(r.course.path, c.via.lat, c.via.lon) < 15, "still passes the via-point");
   }
 });
+
+test("a via-point near a bank, or a finish, is reached on a straight, not by a spur out and back (#48)", () => {
+  // Brno positions where the line kept to the middle of the water and met the via-point (or the
+  // finish) only at the last moment: a spur out to it and back, turning by 105-140 degrees.
+  const f = loadFixture("brno-reservoir.json");
+  const cases = [
+    { finish: { lat: 49.246512, lon: 16.497555 }, via: { lat: 49.249588, lon: 16.494363 } },
+    { finish: { lat: 49.246512, lon: 16.497555 }, via: { lat: 49.248756, lon: 16.493109 } },
+    { finish: { lat: 49.243949, lon: 16.501519 }, via: { lat: 49.248583, lon: 16.492879 } },
+    { finish: { lat: 49.243949, lon: 16.501519 }, via: { lat: 49.248834, lon: 16.493029 } },
+    { finish: { lat: 49.241481, lon: 16.505335 }, via: { lat: 49.244008, lon: 16.499863 } },
+  ];
+  for (const c of cases) {
+    const r = G.planCourse(f, { mode: "finish", start: BRNO_START, finish: c.finish, vias: [c.via] }, { id: "r-48b", name: "Brno", country: "Czechia" });
+    assert.equal(r.ok, true, r.error);
+    assert.deepEqual(r.check.errors, []);
+    const turn = sharpestTurnDeg(r.course.path);
+    assert.ok(turn < 60, `turns ${turn.toFixed(0)} degrees`);
+    // Measured from where the via-point lands on the water: one of these was clicked on the bank.
+    const via = G.snapToWater(r.grid, c.via).point;
+    assert.ok(G.pathMinDistanceM(r.course.path, via.lat, via.lon) <= 10, "passes within 10 m of the via-point");
+    assertLibraryClean(r.course);
+    assertHonestDistance(r.course);
+  }
+});

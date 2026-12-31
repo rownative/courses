@@ -50,6 +50,12 @@
   const CENTRE_CLIMB_M = 150;
   /** Corners between straights are rounded over at most this distance either side. */
   const CORNER_ROUND_M = 25;
+  /** A via-point is approached on a straight from at most this far back along the line... */
+  const VIA_APPROACH_M = [200, 150, 100, 70, 50, 35, 25, 15];
+  /** ...and its corner rounded so the line passes within this of the point (courses#48). */
+  const VIA_ROUND_MISS_M = 8;
+  /** How far back along the line a swing out past the finish is looked for. */
+  const END_LOOKBACK_M = 600;
   /** String-pulling gives up on a straight after this many cells it can't see in a row. */
   const SMOOTH_LOOKAHEAD_CELLS = 150;
   /** A start or finish further than this from rowable water is refused. */
@@ -1044,6 +1050,7 @@ out geom;`;
    */
   function tracePoints(grid, features, points) {
     let path = [];
+    const viaAt = [];
     for (let k = 0; k < points.length - 1; k++) {
       const a = grid.cellOf(points[k]), b = grid.cellOf(points[k + 1]);
       if (a < 0 || b < 0) return { ok: false, error: "A point is outside the loaded water. Move it closer or reload." };
@@ -1055,8 +1062,107 @@ out geom;`;
       leg[0] = points[k];
       leg[leg.length - 1] = points[k + 1];
       path = path.length ? path.concat(leg.slice(1)) : leg;
+      if (k < points.length - 2) viaAt.push(path.length - 1);
     }
-    return { ok: true, path };
+    const eased = easeVias(grid, path, viaAt);
+    return { ok: true, path: easeEnd(grid, eased.path, eased.viaAt) };
+  }
+
+  /** The point lengthM along pts from index i, forwards (dir 1) or back (dir -1), or null if pts ends first. */
+  function pointFrom(pts, i, lengthM, dir) {
+    let acc = 0;
+    for (let j = i; j + dir >= 0 && j + dir < pts.length; j += dir) {
+      const d = distLL(pts[j], pts[j + dir]);
+      if (acc + d >= lengthM) {
+        const f = d > 0 ? (lengthM - acc) / d : 0;
+        return { idx: j + dir, point: { lat: pts[j].lat + (pts[j + dir].lat - pts[j].lat) * f, lon: pts[j].lon + (pts[j + dir].lon - pts[j].lon) * f } };
+      }
+      acc += d;
+    }
+    return null;
+  }
+
+  /**
+   * Line up each via-point (courses#48). The searched line keeps to the middle of the water and
+   * meets a via-point near a bank only at the last moment, with a spur out to it and back. Instead,
+   * approach and leave it on straights from as far back as the water allows (VIA_APPROACH_M),
+   * never past the neighbouring via-points or the ends, then round its corner so the line passes
+   * within VIA_ROUND_MISS_M of it. viaAt: the indices of the via-points in path, in order.
+   */
+  function easeVias(grid, path, viaAt) {
+    if (!viaAt.length) return { path, viaAt };
+    const cum = [0];
+    for (let i = 1; i < path.length; i++) cum.push(cum[i - 1] + distLL(path[i - 1], path[i]));
+    const out = [], marks = [];
+    let from = 0;
+    viaAt.forEach((v, k) => {
+      const prev = k > 0 ? cum[viaAt[k - 1]] : 0, next = k < viaAt.length - 1 ? cum[viaAt[k + 1]] : cum[cum.length - 1];
+      const room = Math.min((cum[v] - prev) / (k > 0 ? 2 : 1), (next - cum[v]) / (k < viaAt.length - 1 ? 2 : 1)) - 1;
+      const V = path[v];
+      let best = null;
+      for (const D of VIA_APPROACH_M) {
+        if (D > room) continue;
+        const a = pointFrom(path, v, D, -1), b = pointFrom(path, v, D, 1);
+        if (a && b && clearLine(grid, a.point, V, MIN_CLEARANCE_M) && clearLine(grid, V, b.point, MIN_CLEARANCE_M)) { best = { a, b, D }; break; }
+      }
+      if (!best) {
+        for (let i = from; i <= v; i++) out.push(path[i]);
+        marks.push(out[out.length - 1]);
+        from = v + 1;
+        return;
+      }
+      for (let i = from; i <= best.a.idx; i++) out.push(path[i]);
+      out.push(best.a.point);
+      const corner = viaCorner(grid, best.a.point, V, best.b.point);
+      out.push(...corner);
+      marks.push(corner[Math.floor(corner.length / 2)]);
+      out.push(best.b.point);
+      from = best.b.idx;
+    });
+    for (let i = from; i < path.length; i++) out.push(path[i]);
+    const dense = densify(out, PATH_STEP_M);
+    return { path: dense, viaAt: marks.map((m) => dense.indexOf(m)) };
+  }
+
+  /**
+   * Come in to the finish on a straight (courses#48). The searched line can swing out past a
+   * finish near a bank and come back to it; cut that off with the furthest-back point, up to
+   * END_LOOKBACK_M along the line (not past the last via-point), that sees the finish within
+   * VIA_APPROACH_M[0] across clear water.
+   */
+  function easeEnd(grid, path, viaAt) {
+    const n = path.length - 1, stop = viaAt.length ? viaAt[viaAt.length - 1] : 0;
+    const E = path[n];
+    let back = 0, best = -1;
+    for (let i = n - 1; i > stop; i--) {
+      back += distLL(path[i], path[i + 1]);
+      if (back > END_LOOKBACK_M) break;
+      if (distLL(path[i], E) <= VIA_APPROACH_M[0] && clearLine(grid, path[i], E, MIN_CLEARANCE_M)) best = i;
+    }
+    return best >= 0 && best < n - 1 ? densify(path.slice(0, best + 1).concat([E]), PATH_STEP_M) : path;
+  }
+
+  /** A rounded corner at V between straights from a and to b: passes within VIA_ROUND_MISS_M of V, else V itself. */
+  function viaCorner(grid, a, V, b) {
+    const f = localFrame(V);
+    const pa = f.toXY(a), pb = f.toXY(b);
+    const la = Math.hypot(pa.x, pa.y), lb = Math.hypot(pb.x, pb.y);
+    const cosI = (pa.x * pb.x + pa.y * pb.y) / (la * lb || 1);
+    const turn = Math.PI - Math.acos(Math.max(-1, Math.min(1, cosI)));
+    if (turn < 0.05) return [V];
+    // A quadratic Bezier with its control point at V passes 0.5 * d * sin(turn/2) from V.
+    const d = Math.min(0.9 * Math.min(la, lb), (2 * VIA_ROUND_MISS_M) / Math.sin(turn / 2));
+    const p1 = f.toLL((pa.x / la) * d, (pa.y / la) * d), p2 = f.toLL((pb.x / lb) * d, (pb.y / lb) * d);
+    const arc = [];
+    for (let k = 0; k <= 12; k++) {
+      const u = k / 12;
+      arc.push({
+        lat: (1 - u) * (1 - u) * p1.lat + 2 * u * (1 - u) * V.lat + u * u * p2.lat,
+        lon: (1 - u) * (1 - u) * p1.lon + 2 * u * (1 - u) * V.lon + u * u * p2.lon,
+      });
+    }
+    for (let k = 1; k < arc.length; k++) if (!clearLine(grid, arc[k - 1], arc[k], MIN_CLEARANCE_M)) return [V];
+    return arc;
   }
 
   /** Downstream direction (unit vector east/north) of the mapped waterway nearest to p, or null. */
