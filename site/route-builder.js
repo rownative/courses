@@ -20,6 +20,7 @@
     save: $("save-btn"), saveResult: $("save-result"), downloads: document.querySelectorAll("[data-download]"),
     lengthControls: $("length-controls"), lengthPreset: $("length-preset"), lengthCustom: $("length-custom"),
     direction: $("direction"), flowHint: $("flow-hint"),
+    keepControls: $("keep-controls"), keepSide: $("keep-side"),
     via: $("via-btn"), retrace: $("retrace-btn"), clear: $("clear-btn"),
     signinPrompt: $("signin-prompt"),
   };
@@ -93,10 +94,14 @@
   const MODES = {
     finish: { second: "finish", label: "finish", usesLength: false },
     length: { second: null, usesLength: true },
-    oab: { second: null, usesLength: true },
-    turn: { second: "turnAt", label: "turn point", usesLength: false },
+    oab: { second: null, usesLength: true, twoWay: true },
+    turn: { second: "turnAt", label: "turn point", usesLength: false, twoWay: true },
   };
   const modeInfo = () => MODES[state.mode] || MODES.finish;
+  function showModeControls() {
+    els.lengthControls.classList.toggle("hidden", !modeInfo().usesLength);
+    els.keepControls.classList.toggle("hidden", !modeInfo().twoWay);
+  }
   const secondPoint = () => (modeInfo().second ? state[modeInfo().second] : null);
 
   function updateStepHint() {
@@ -183,6 +188,7 @@
       vias: state.vias,
       lengthM: modeInfo().usesLength ? requestedLength() : null,
       direction: modeInfo().usesLength ? els.direction.value : null,
+      keep: modeInfo().twoWay ? els.keepSide.value : null,
     };
   }
 
@@ -485,7 +491,7 @@
       const path = route.course.path || [];
       state.mode = p.mode || "finish";
       document.querySelector(`input[name="mode"][value="${state.mode}"]`).checked = true;
-      els.lengthControls.classList.toggle("hidden", !modeInfo().usesLength);
+      showModeControls();
       state.start = p.start || path[0] || null;
       state.finish = p.finish || path[path.length - 1] || null;
       state.turnAt = p.turn || null;
@@ -496,6 +502,7 @@
         else { els.lengthPreset.value = "custom"; els.lengthCustom.value = p.lengthM; els.lengthCustom.classList.remove("hidden"); }
       }
       if (p.direction) els.direction.value = p.direction;
+      if (p.keep) els.keepSide.value = p.keep;
       if (state.start) map.setView([state.start.lat, state.start.lon], 14);
       retrace();
     } catch (e) {
@@ -515,7 +522,7 @@
 
   document.querySelectorAll('input[name="mode"]').forEach((r) => r.addEventListener("change", () => {
     state.mode = r.value;
-    els.lengthControls.classList.toggle("hidden", !modeInfo().usesLength);
+    showModeControls();
     retrace();
   }));
   els.lengthPreset.addEventListener("change", () => {
@@ -524,6 +531,7 @@
   });
   els.lengthCustom.addEventListener("change", retrace);
   els.direction.addEventListener("change", retrace);
+  els.keepSide.addEventListener("change", retrace);
   els.via.addEventListener("click", () => {
     state.viaMode = !state.viaMode;
     els.via.setAttribute("aria-pressed", String(state.viaMode));

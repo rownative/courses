@@ -46,6 +46,8 @@
 7. **Out and back** keeps to one side going out and the other coming back (the middle of each
    side's water, at most 50 m from the centre line and 5 m from the bank), rounds the turn
    point at 10–20 m, and finds the turn by bisection so the whole row is the requested length.
+   It keeps right by default; **Keep to** switches both out-and-back modes to keep left, where
+   that is the local rule (#37).
    **Out and back round a turn point** turns at a point the rower clicks instead (a real buoy,
    say): the line goes out through any via-points to it, rounds it, and comes back; its length
    is whatever that makes.

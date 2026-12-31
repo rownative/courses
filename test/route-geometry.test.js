@@ -726,3 +726,33 @@ test("the page offers out and back round a turn point", () => {
   const js = fs.readFileSync(path.join(ROOT, "site", "route-builder.js"), "utf8");
   assert.match(js, /Click the turn point/);
 });
+
+test("out and back can keep left as well as right (#37)", () => {
+  // Rowing east from the start: keeping right puts the outbound lane south of the centre line
+  // (y < 0) and the return north; keeping left swaps them. Gates follow the lanes.
+  const lake = wideLake();
+  const sideOut = (course) => {
+    const p = course.polygons[1].points; // the first gate after the Start, outbound
+    return Math.sign(p.reduce((s, q) => s + q.lat, 0) / p.length - LAT0);
+  };
+  for (const [mode, extra] of [["oab", { lengthM: 3000, direction: "E" }], ["turn", { turn: ll(1500, 0) }]]) {
+    const right = G.planCourse(lake, { mode, start: ll(300, 0), vias: [], ...extra }, { id: "r-kr", name: "KR", country: "GB" });
+    const left = G.planCourse(lake, { mode, start: ll(300, 0), vias: [], keep: "left", ...extra }, { id: "r-kl", name: "KL", country: "GB" });
+    assert.equal(right.ok, true, right.error);
+    assert.equal(left.ok, true, left.error);
+    assert.equal(sideOut(right.course), -1, `${mode}: keep right goes out on the south side`);
+    assert.equal(sideOut(left.course), 1, `${mode}: keep left goes out on the north side`);
+    assert.deepEqual(left.check.errors, []);
+    assertLibraryClean(left.course);
+    assertHonestDistance(left.course);
+    assert.ok(Math.abs(G.pathLengthM(left.course.path) - G.pathLengthM(right.course.path)) < 30, `${mode}: same length either way`);
+  }
+});
+
+test("the page offers Keep right / Keep left for out and back, and passes it to the builder (#37)", () => {
+  const html = fs.readFileSync(path.join(ROOT, "site", "create.html"), "utf8");
+  assert.match(html, /<select id="keep-side">[\s\S]*value="right"[\s\S]*value="left"/);
+  const js = fs.readFileSync(path.join(ROOT, "site", "route-builder.js"), "utf8");
+  assert.match(js, /keep: modeInfo\(\)\.twoWay \? els\.keepSide\.value : null/);
+  assert.match(js, /if \(p\.keep\) els\.keepSide\.value = p\.keep/, "an edited course keeps its side");
+});
