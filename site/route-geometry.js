@@ -54,6 +54,10 @@
   const VIA_APPROACH_M = [200, 150, 100, 70, 50, 35, 25, 15];
   /** ...and its corner rounded so the line passes within this of the point (courses#48). */
   const VIA_ROUND_MISS_M = 8;
+  /** Out and back: the outbound lane is moved onto a via-point until it passes this close... */
+  const VIA_LANE_MISS_M = 5;
+  /** ...in at most this many builds. */
+  const VIA_LANE_TRIES = 4;
   /** How far back along the line a swing out past the finish is looked for. */
   const END_LOOKBACK_M = 600;
   /** String-pulling gives up on a straight after this many cells it can't see in a row. */
@@ -1501,8 +1505,15 @@ out geom;`;
 
     const assemble = (endIdx) => {
       const out = [], back = [];
-      for (let i = 0; i <= endIdx; i++) out.push(offset(i, laneR[i]));
-      for (let i = endIdx; i >= 0; i--) back.push(offset(i, -laneL[i]));
+      // On the inside of a tight corner of the centre line the offset points fold back on
+      // themselves; keep only those that move on along the line (courses#39).
+      const onward = (lane, p, i, dir) => {
+        if (!lane.length) return true;
+        const f = localFrame(p), q = f.toXY(lane[lane.length - 1]);
+        return -(q.x * W[i].t.x + q.y * W[i].t.y) * dir > 0.5;
+      };
+      for (let i = 0; i <= endIdx; i++) { const p = offset(i, laneR[i]); if (onward(out, p, i, 1) || i === endIdx) out.push(p); }
+      for (let i = endIdx; i >= 0; i--) { const p = offset(i, -laneL[i]); if (onward(back, p, i, -1) || i === 0) back.push(p); }
       const T = dense[endIdx];
       const f = localFrame(T);
       const t = W[endIdx].t, n = W[endIdx].n;
@@ -1531,6 +1542,14 @@ out geom;`;
       while (endIdx - lo > 1) {
         const mid = (lo + endIdx) >> 1;
         if (lengthOf(mid) < totalM) lo = mid; else endIdx = mid;
+      }
+      // Lanes trimmed at a tight corner (see assemble) make the length step unevenly: take the
+      // nearest turn index whose length is closest to totalM.
+      let bestErr = Math.abs(lengthOf(endIdx) - totalM);
+      for (const j of [endIdx - 2, endIdx - 1, endIdx + 1, endIdx + 2]) {
+        if (j < 1 || j > dense.length - 1) continue;
+        const err = Math.abs(lengthOf(j) - totalM);
+        if (err < bestErr) { bestErr = err; endIdx = j; }
       }
     }
     const A = assemble(endIdx);
@@ -1622,6 +1641,50 @@ out geom;`;
     return buildOutAndBack(grid, features, out.path, totalM, meta);
   }
 
+  /**
+   * Out and back through via-points (courses#39). A via-point shapes the centre line, but the
+   * lanes sit up to OAB_LANE_MAX_M either side of it, so the course missed the point the rower
+   * clicked. Build, see where the course passes each via-point (on the lane on its side: going
+   * out, or coming back for a point on the return side), move the centre line's via-point by
+   * that miss (on the water) and build again, up to VIA_LANE_TRIES times, keeping the build that
+   * passes closest. build(vias) returns buildOutAndBack's shape.
+   */
+  function laneThroughVias(grid, vias, build) {
+    let used = vias.slice(), best = null, bestMiss = Infinity;
+    for (let tryNo = 0; tryNo < (vias.length ? VIA_LANE_TRIES : 1); tryNo++) {
+      const res = build(used);
+      if (!res.ok) return best || res;
+      if (!vias.length) return res;
+      const near = vias.map((v) => nearestOnPath(res.course.path, v));
+      const miss = Math.max(...near.map((q, k) => distLL(q, vias[k])));
+      if (miss < bestMiss) { best = res; bestMiss = miss; }
+      if (miss <= VIA_LANE_MISS_M) break;
+      const next = used.map((u, k) => {
+        const f = localFrame(u), q = f.toXY(near[k]), v = f.toXY(vias[k]);
+        const moved = f.toLL(v.x - q.x, v.y - q.y);
+        const c = grid.cellOf(moved);
+        return c >= 0 && grid.clear[c] >= MIN_CLEARANCE_M ? moved : u;
+      });
+      if (next.every((m, k) => m === used[k])) break;
+      used = next;
+    }
+    return best;
+  }
+
+  /** The point on a polyline nearest p. */
+  function nearestOnPath(path, p) {
+    const f = localFrame(p);
+    let best = path[0], bd = Infinity;
+    for (let i = 0; i < path.length - 1; i++) {
+      const a = f.toXY(path[i]), b = f.toXY(path[i + 1]);
+      const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy;
+      const t = L > 0 ? Math.max(0, Math.min(1, -(a.x * dx + a.y * dy) / L)) : 0;
+      const x = a.x + t * dx, y = a.y + t * dy, d = Math.hypot(x, y);
+      if (d < bd) { bd = d; best = f.toLL(x, y); }
+    }
+    return best;
+  }
+
   /** How much water (m) to load around the points for these builder parameters. */
   function waterMarginM(params) {
     if (params.mode === "finish" || params.mode === "turn") return 1500;
@@ -1693,13 +1756,14 @@ out geom;`;
       } else if (params.mode === "turn") {
         // Out and back round a turn point the rower chose: trace out to it, turn there.
         const turn = snapOrRefuse(grid, params.turn, "turn point").point;
-        const out = tracePoints(grid, features, [s0.point].concat(viaPts, [turn]));
-        if (!out.ok) throw new PlanError(out.error);
-        res = buildOutAndBack(grid, features, out.path, null, meta);
+        res = laneThroughVias(grid, viaPts, (used) => {
+          const out = tracePoints(grid, features, [s0.point].concat(used, [turn]));
+          return out.ok ? buildOutAndBack(grid, features, out.path, null, meta) : out;
+        });
         if (!res.ok) throw new PlanError(res.error);
         checkOpts = { skipNear: [{ point: res.turnPoint, radius: STAKE_RADIUS_M * 3 }] };
       } else {
-        res = traceOutAndBack(grid, features, s0.point, params.lengthM, params.direction, meta, viaPts);
+        res = laneThroughVias(grid, viaPts, (used) => traceOutAndBack(grid, features, s0.point, params.lengthM, params.direction, meta, used));
         if (!res.ok) throw new PlanError(res.error);
         checkOpts = { skipNear: [{ point: res.turnPoint, radius: STAKE_RADIUS_M * 3 }] };
       }

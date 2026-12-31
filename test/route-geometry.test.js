@@ -447,12 +447,12 @@ test("start and length: the line goes through the via-points, then on for the re
   assert.deepEqual(plan.check.errors, []);
 });
 
-test("out and back: the outbound leg goes through the via-points", () => {
+test("out and back: the course goes through the via-points", () => {
   const lake = wideLake();
   const via = ll(800, 120);
   const plan = G.planCourse(lake, { mode: "oab", start: ll(300, 0), vias: [via], lengthM: 3000, direction: "E" }, { id: "r-vo", name: "VO", country: "GB" });
   assert.equal(plan.ok, true, plan.error);
-  assert.ok(missBy(plan.course.path, via) <= 60, `missed by ${missBy(plan.course.path, via).toFixed(0)} m`);
+  assert.ok(missBy(plan.course.path, via) <= 10, `missed by ${missBy(plan.course.path, via).toFixed(0)} m`);
   assert.ok(Math.abs(plan.check.lengthM - 3000) <= 30, String(plan.check.lengthM));
   assert.deepEqual(plan.check.errors, []);
 });
@@ -706,12 +706,12 @@ test("out and back by turn point: the course rounds the buoy you clicked and com
   assert.equal(G.courseName("Wide Lake", "turn", null, len), `Wide Lake ${G.lengthLabel(Math.round(len))} out and back`);
 });
 
-test("out and back by turn point: the outbound leg goes through the via-points", () => {
+test("out and back by turn point: the course goes through the via-points", () => {
   const lake = wideLake();
   const via = ll(900, 150);
   const plan = G.planCourse(lake, { mode: "turn", start: ll(300, 0), turn: ll(1500, 0), vias: [via] }, {});
   assert.equal(plan.ok, true, plan.error);
-  assert.ok(G.pathMinDistanceM(plan.course.path, via.lat, via.lon) < 60);
+  assert.ok(G.pathMinDistanceM(plan.course.path, via.lat, via.lon) <= 10);
 });
 
 test("out and back by turn point: a turn point away from the water is refused and named", () => {
@@ -785,5 +785,43 @@ test("a via-point near a bank, or a finish, is reached on a straight, not by a s
     assert.ok(G.pathMinDistanceM(r.course.path, via.lat, via.lon) <= 10, "passes within 10 m of the via-point");
     assertLibraryClean(r.course);
     assertHonestDistance(r.course);
+  }
+});
+
+test("out and back: the course passes through the via-point the rower clicked, not 50 m to one side (#39)", () => {
+  // The failing examples the issue asked for. A via-point shaped the centre line, and the lanes
+  // sit up to 50 m either side of it, so the course missed the point by 40-58 m on Wide Lake and
+  // by 11-50 m (22 m on average) over 60 Brno positions. Now the lane on the point's side goes
+  // through it: going out, or coming back for a point on the return side.
+  const lake = wideLake();
+  const wide = [
+    ["oab", { lengthM: 3000, direction: "E" }, ll(800, 120)],
+    ["oab", { lengthM: 3000, direction: "E" }, ll(800, -120)],
+    ["oab", { lengthM: 3000, direction: "E" }, ll(1000, 0)],
+    ["turn", { turn: ll(1500, 0) }, ll(900, 150)],
+    ["turn", { turn: ll(1500, 0) }, ll(900, -150)],
+    ["turn", { turn: ll(1500, 0) }, ll(900, 0)],
+  ];
+  for (const [mode, extra, via] of wide) {
+    const plan = G.planCourse(lake, { mode, start: ll(300, 0), vias: [via], ...extra }, { id: "r-39", name: "OAB via", country: "GB" });
+    assert.equal(plan.ok, true, plan.error);
+    assert.deepEqual(plan.check.errors, []);
+    assert.ok(missBy(plan.course.path, via) <= 10, `${mode}: missed by ${missBy(plan.course.path, via).toFixed(0)} m`);
+    assertLibraryClean(plan.course);
+  }
+  const f = loadFixture("brno-reservoir.json");
+  const brno = [
+    { mode: "oab", lengthM: 3000, direction: "downstream", via: { lat: 49.248221, lon: 16.494061 } },
+    { mode: "oab", lengthM: 2000, direction: "downstream", via: { lat: 49.249076, lon: 16.493591 } },
+    { mode: "turn", turn: { lat: 49.248411, lon: 16.494619 }, via: { lat: 49.249301, lon: 16.493087 } },
+  ];
+  for (const c of brno) {
+    const { via, ...rest } = c;
+    const plan = G.planCourse(f, { start: BRNO_START, vias: [via], ...rest }, { id: "r-39b", name: "Brno", country: "Czechia" });
+    assert.equal(plan.ok, true, plan.error);
+    assert.deepEqual(plan.check.errors, []);
+    const v = G.snapToWater(plan.grid, via).point;
+    assert.ok(missBy(plan.course.path, v) <= 10, `${c.mode}: missed by ${missBy(plan.course.path, v).toFixed(0)} m`);
+    assertLibraryClean(plan.course);
   }
 });
