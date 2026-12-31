@@ -33,3 +33,14 @@ test("no sharing setting makes a built course public", () => {
     assert.doesNotMatch(read(f), /listed on the map|value="public"|"public"/, f);
   }
 });
+
+test("the Create page and the route builder docs say a generated course doesn't know local traffic rules, and point to KML upload (#46)", () => {
+  const html = read("site/create.html");
+  assert.match(html, /id="traffic-rules"/, "a note on the Create page");
+  assert.match(html, /local (traffic )?rules/i);
+  assert.match(html, /href="submit\.html"[^>]*>[^<]*KML/i, "links to KML upload");
+  const doc = read("docs/ROUTE_BUILDER.md");
+  assert.match(doc, /## Local traffic rules/);
+  assert.match(doc, /crossover/i);
+  assert.match(doc, /KML/);
+});

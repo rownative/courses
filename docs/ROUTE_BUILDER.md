@@ -88,6 +88,17 @@ gates: when a winding line needs more, the gates that cost least distance are dr
 Save and the downloads are off while the table has any refusal. The Worker re-checks every
 saved course with the same rules before storing it.
 
+## Local traffic rules
+
+The builder draws its line from the shape of the water alone. It doesn't know local traffic
+patterns: which side of the river to keep to, crossover points, circulation round an island,
+or areas closed to rowing. Check a built course against your club's or the water authority's
+rules before you row it. The Create page says so next to the review.
+
+For a course that needs crossover points or another local pattern, draw the gates in Google
+Earth and upload the KML on the **Submit** page instead (CONTRIBUTING.md, Option 1). That
+opens a pull request to the library, like any KML upload.
+
 ## Making a course public
 
 A built course has two sharing settings: **Only me**, and **Anyone with the link** (readable
