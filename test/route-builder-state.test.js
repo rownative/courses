@@ -61,3 +61,21 @@ test("the page wires Clear, the save label and downloads through the state helpe
   assert.match(pageSource, /els\.save\.textContent = S\.saveLabel\(state\.editingId\)/);
   assert.match(pageSource, /function download\(kind\) \{\s*if \(!S\.downloadsAllowed\(state\.course, state\.check\)\) return;/);
 });
+
+test("the direction list disables upstream and downstream where they don't work, and moves off them (#43)", () => {
+  const river = S.directionChoices({ available: true, reason: null, flow: { x: 1, y: 0, name: "Test River" } }, "upstream");
+  assert.deepEqual([river.flowDisabled, river.value], [false, "upstream"]);
+  assert.match(river.hint, /Downstream here follows Test River/);
+  const lake = S.directionChoices({ available: false, reason: "none", flow: null }, "downstream");
+  assert.equal(lake.flowDisabled, true);
+  assert.equal(lake.value, "N", "moves to a compass direction");
+  assert.match(lake.hint, /No mapped river/);
+  // On a canal, the compass point nearest the drawn line's direction (east here; upstream is west).
+  const canal = S.directionChoices({ available: false, reason: "canal", flow: { x: 1, y: 0, name: "Kanaal" } }, "upstream");
+  assert.deepEqual([canal.flowDisabled, canal.value], [true, "W"]);
+  assert.match(canal.hint, /canal/i);
+  assert.equal(S.directionChoices({ available: false, reason: "tidal", flow: { x: 0, y: 1 } }, "SE").value, "SE", "a compass choice is kept");
+  assert.match(S.directionChoices({ available: false, reason: "tidal", flow: { x: 0, y: 1 } }, "N").hint, /tidal/i);
+  assert.match(pageSource, /directionChoices\(/, "the page uses it");
+  assert.match(pageSource, /disabled = .*flowDisabled/, "and disables the two options");
+});

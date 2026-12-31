@@ -726,3 +726,29 @@ test("the page offers out and back round a turn point", () => {
   const js = fs.readFileSync(path.join(ROOT, "site", "route-builder.js"), "utf8");
   assert.match(js, /Click the turn point/);
 });
+
+test("upstream and downstream are offered only where a mapped river gives the flow (#43)", () => {
+  const start = ll(1000, 0);
+  // A river line near the start: offered, and downstream is the way it is drawn (east).
+  const r = G.flowChoiceAt(river(80), start);
+  assert.equal(r.available, true);
+  assert.ok(r.flow.x > 0.99);
+  // A lake: no line near the start.
+  const lake = G.parseOverpass({ elements: [{ type: "way", id: 1, tags: { natural: "water", water: "lake" }, geometry: [ll(0, -300), ll(3000, -300), ll(3000, 300), ll(0, 300), ll(0, -300)] }] });
+  assert.deepEqual(G.flowChoiceAt(lake, start), { available: false, reason: "none", flow: null });
+  // A canal or tidal water: the drawing direction need not be any real flow, so compass only.
+  const canal = river(80).lines.map((l) => ({ ...l, tags: { ...l.tags, waterway: "canal" } }));
+  const onCanal = G.flowChoiceAt({ ...river(80), lines: canal }, start);
+  assert.equal(onCanal.available, false);
+  assert.equal(onCanal.reason, "canal");
+  const tidal = river(80).lines.map((l) => ({ ...l, tags: { ...l.tags, tidal: "yes" } }));
+  assert.equal(G.flowChoiceAt({ ...river(80), lines: tidal }, start).reason, "tidal");
+  const channel = river(80).lines.map((l) => ({ ...l, tags: { ...l.tags, waterway: "tidal_channel" } }));
+  assert.equal(G.flowChoiceAt({ ...river(80), lines: channel }, start).reason, "tidal");
+  // Length mode refuses upstream there with the same reason, rather than guessing.
+  const f = { ...river(80), lines: canal };
+  const grid = G.createWaterGrid(f, G.bboxAround([start], 3500));
+  const up = G.traceLength(grid, f, start, 800, "upstream");
+  assert.equal(up.ok, false);
+  assert.match(up.error, /canal/);
+});

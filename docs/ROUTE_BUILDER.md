@@ -40,9 +40,11 @@
 5. **Via-points** work in every mode: the line goes start, via-points, then finish, or on
    for the rest of the length, or out to the turn.
 6. **Length mode** grows a shortest-path tree from the start, picks the branch that leaves the
-   start upstream or downstream (from the way direction of the nearest river or canal) or in a
-   compass direction, and cuts it at exactly the requested length. If the water runs out first
-   it says so and offers the longest length, or an out-and-back.
+   start upstream or downstream (from the way direction of the nearest river within 300 m) or
+   in a compass direction. Upstream and downstream are greyed out where there is no river line
+   near the start, and on canals and tidal water, where the way the map draws the line needn't
+   be any real flow; a choice of either moves to the nearest compass point. It then cuts the
+   branch at exactly the requested length. If the water runs out first it says so and offers the longest length, or an out-and-back.
 7. **Out and back** keeps to one side going out and the other coming back (the middle of each
    side's water, at most 50 m from the centre line and 5 m from the bank), rounds the turn
    point at 10–20 m, and finds the turn by bisection so the whole row is the requested length.
