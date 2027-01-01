@@ -2,6 +2,11 @@
   "name": "rownative-courses",
   "private": true,
   "scripts": {
-    "dev": "python scripts/serve_dev.py"
+    "dev": "python scripts/serve_dev.py",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "leaflet": "1.9.4"
   }
 }

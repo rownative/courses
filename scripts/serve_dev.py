@@ -179,7 +179,9 @@ MOCK_COURSE_TIMES = []  # type: list[dict]
 MOCK_COURSE_TIME_ID = 1
 MOCK_CHALLENGES = []  # type: list[dict]
 MOCK_CHALLENGE_RESULTS = []  # type: list[dict]
-MOCK_CHALLENGE_ID = 1
+# New challenges are numbered after the sample ones (mock-ch-1 to mock-ch-3), so one never
+# replaces a sample on its page.
+MOCK_CHALLENGE_ID = 100
 MOCK_RESULT_ID = 1
 MOCK_COURSE_PATHS = {}  # (challenge id, result id) -> public synthetic segment
 MOCK_STANDARD_COLLECTIONS = []  # type: list[dict]
@@ -470,13 +472,47 @@ class MockAPIRequestHandler(http.server.SimpleHTTPRequestHandler):
         self._send_json({"saved": True})
         return True
 
+    def _read_multipart(self):
+        """The fields of a multipart/form-data body: name -> text, or (filename, bytes) for a file."""
+        from email.parser import BytesParser
+        from email.policy import HTTP
+
+        length = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(length) if length else b""
+        ctype = self.headers.get("Content-Type", "")
+        if "multipart/form-data" not in ctype:
+            return {}
+        msg = BytesParser(policy=HTTP).parsebytes(b"Content-Type: " + ctype.encode() + b"\r\n\r\n" + body)
+        fields = {}
+        for part in msg.iter_parts():
+            name = part.get_param("name", header="content-disposition")
+            if not name:
+                continue
+            data = part.get_payload(decode=True) or b""
+            filename = part.get_filename()
+            fields[name] = (filename, data) if filename is not None else data.decode("utf-8", "replace")
+        return fields
+
     def _handle_api_courses_submit(self) -> bool:
         if not _is_mock_signed_in(self.headers.get("Cookie")):
             self._send_json({"error": "Unauthorised"}, 401)
             return True
+        fields = self._read_multipart()
+        upload = fields.get("file")
+        if not isinstance(upload, tuple):
+            self._send_json({"error": "Missing file field"}, 400)
+            return True
+        import xml.etree.ElementTree as ET
+
+        try:
+            ET.fromstring(upload[1])
+        except ET.ParseError:
+            self._send_json({"error": "The file is not valid KML"}, 400)
+            return True
+        name = fields.get("name") or upload[0] or "course"
         self._send_json({
             "prUrl": "https://github.com/rownative/courses/pull/999",
-            "message": "Course submitted (mock)",
+            "message": f"Course submitted (mock): {name}",
         })
         return True
 
@@ -494,11 +530,47 @@ class MockAPIRequestHandler(http.server.SimpleHTTPRequestHandler):
         if not _is_mock_signed_in(self.headers.get("Cookie")):
             self._send_json({"error": "Unauthorised"}, 401)
             return True
+        # Reads the ZIP as the Worker's handleImportZip does: manifest.json lists owned and liked
+        # courses; an owned course not in the library gets a PR when its <id>.kml (or *_<id>.kml) is there.
+        import io
+        import zipfile
+
+        upload = self._read_multipart().get("file")
+        if not isinstance(upload, tuple):
+            self._send_json({"error": "Missing file field"}, 400)
+            return True
+        try:
+            with zipfile.ZipFile(io.BytesIO(upload[1])) as z:
+                contents = {n: z.read(n) for n in z.namelist()}
+        except zipfile.BadZipFile:
+            self._send_json({"error": "Invalid ZIP file"}, 400)
+            return True
+        if "manifest.json" not in contents:
+            self._send_json({"error": "Missing manifest.json"}, 400)
+            return True
+        try:
+            manifest = json.loads(contents["manifest.json"])
+        except json.JSONDecodeError:
+            self._send_json({"error": "Invalid manifest.json"}, 400)
+            return True
+
+        def ids(items):
+            return [str(o["id"]) if isinstance(o, dict) and "id" in o else str(o) for o in (items if isinstance(items, list) else [])]
+
+        library = _load_courses_index()
+        already, pr_urls = 0, []
+        for cid in ids(manifest.get("owned")):
+            if cid in library:
+                already += 1
+                continue
+            has_kml = any(re.sub(r"\.kml$", "", n.rsplit("/", 1)[-1], flags=re.I) == cid or n.endswith(f"_{cid}.kml") for n in contents)
+            if has_kml:
+                pr_urls.append(f"https://github.com/rownative/courses/pull/{997 - len(pr_urls)}")
         self._send_json({
-            "alreadyInLibrary": 3,
-            "prsOpened": 1,
-            "likedRestored": 5,
-            "prUrls": ["https://github.com/rownative/courses/pull/997"],
+            "alreadyInLibrary": already,
+            "prsOpened": len(pr_urls),
+            "likedRestored": len(ids(manifest.get("liked"))),
+            "prUrls": pr_urls,
         })
         return True
 
