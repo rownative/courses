@@ -1,4 +1,5 @@
 // The route builder (create.html), on recorded OpenStreetMap water.
+const fs = require("node:fs");
 const { test, expect, G, BRNO_START, signIn, openBuilder, clickMap, traced, builtCourse } = require("./fixtures");
 
 const errors = (page) => page.locator("#errors");
@@ -34,17 +35,66 @@ test("start and finish: a signed-in rower saves the course, and it is listed in 
   await expect(page.locator("#routes")).toContainText(name);
 });
 
-test("the JSON download is the course file", async ({ page, network }) => {
+test("the JSON, KML and GPX downloads hold the course", async ({ page, network }) => {
   await openBuilder(page, network, "brno-reservoir.json", "finish");
   await clickMap(page, BRNO_START);
   await clickMap(page, { lat: 49.246512, lon: 16.497555 });
   await traced(page);
   await page.fill("#course-name", "Download check");
-  const [download] = await Promise.all([page.waitForEvent("download"), page.click('[data-download="json"]')]);
-  const course = JSON.parse(require("node:fs").readFileSync(await download.path(), "utf8"));
+  const built = await builtCourse(page);
+  const fetchDownload = async (kind) => {
+    const [download] = await Promise.all([page.waitForEvent("download"), page.click(`[data-download="${kind}"]`)]);
+    return { name: download.suggestedFilename(), text: fs.readFileSync(await download.path(), "utf8") };
+  };
+
+  const json = await fetchDownload("json");
+  expect(json.name).toMatch(/\.json$/);
+  const course = JSON.parse(json.text);
   expect(course.name).toBe("Download check");
-  expect(course.polygons.length).toBeGreaterThanOrEqual(2);
-  expect(course.path.length).toBeGreaterThan(10);
+  expect(course.polygons.map((p) => p.name)).toEqual(built.polygons.map((p) => p.name));
+  expect(course.path).toHaveLength(built.path.length);
+
+  // KML: one polygon placemark per gate, in order, each a closed ring of its corners, then the path.
+  const kml = await fetchDownload("kml");
+  expect(kml.name).toMatch(/\.kml$/);
+  expect(kml.text).toContain("<kml");
+  expect(kml.text).toContain("Download check");
+  const placemarks = [...kml.text.matchAll(/<Placemark>[\s\S]*?<name>([^<]*)<\/name>[\s\S]*?<coordinates>([\s\S]*?)<\/coordinates>/g)];
+  expect(placemarks.map((m) => m[1].trim())).toEqual([...course.polygons.map((p) => p.name), "Path"]);
+  const line = placemarks[placemarks.length - 1][2].trim().split(/\s+/);
+  expect(line).toHaveLength(course.path.length);
+  const ring = placemarks[0][2].trim().split(/\s+/).map((t) => t.split(",").map(Number));
+  expect(ring[0]).toEqual(ring[ring.length - 1]);
+  // The same corners as the JSON's Start gate (KML may wind the other way round).
+  const key = (lat, lon) => `${lat.toFixed(6)},${lon.toFixed(6)}`;
+  expect(new Set(ring.slice(0, -1).map(([lon, lat]) => key(lat, lon)))).toEqual(new Set(course.polygons[0].points.map((q) => key(q.lat, q.lon))));
+
+  // GPX: the centre line as track points, start to finish.
+  const gpx = await fetchDownload("gpx");
+  expect(gpx.name).toMatch(/\.gpx$/);
+  expect(gpx.text).toContain("<gpx");
+  const pts = [...gpx.text.matchAll(/<(?:trkpt|rtept)[^>]*lat="([-\d.]+)"[^>]*lon="([-\d.]+)"/g)].map((m) => ({ lat: +m[1], lon: +m[2] }));
+  expect(pts.length).toBeGreaterThan(10);
+  expect(G.distLL(pts[0], course.path[0])).toBeLessThan(1);
+  expect(G.distLL(pts[pts.length - 1], course.path[course.path.length - 1])).toBeLessThan(1);
+});
+
+test("water narrower than 8 m is refused, and the message says where", async ({ page, network }) => {
+  // Two stretches of water joined by a 6 m neck, as Overpass would return them.
+  const LAT0 = 52.0, M_LAT = 1 / 111320, M_LON = 1 / (111320 * Math.cos((LAT0 * Math.PI) / 180));
+  const ll = (x, y) => ({ lat: LAT0 + y * M_LAT, lon: x * M_LON });
+  const box = (x0, x1, h) => [ll(x0, -h), ll(x1, -h), ll(x1, h), ll(x0, h), ll(x0, -h)];
+  const reply = {
+    elements: [box(0, 1990, 30), box(1990, 2010, 3), box(2010, 4100, 30)].map((geometry, i) => ({
+      type: "way", id: 10 + i, tags: { natural: "water", name: "Narrow Water" }, geometry,
+    })),
+  };
+  await openBuilder(page, network, reply, "finish");
+  await clickMap(page, ll(1000, 0), 17);
+  await clickMap(page, ll(3000, 0), 17);
+  await traced(page);
+  await expect(errors(page)).toContainText(/only about \d+ m wide at Narrow Water/);
+  await expect(page.locator("#save-btn")).toBeDisabled();
 });
 
 test("start and length: 1 km upstream on the Charles River lands within 1 %", async ({ page, network }) => {

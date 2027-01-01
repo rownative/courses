@@ -36,7 +36,8 @@ const test = base.test.extend({
           return route.fulfill({ status: 200, contentType: "image/png", body: BLANK_PNG });
         }
         if (/overpass/.test(url.hostname) && state.overpass) {
-          return route.fulfill({ status: 200, contentType: "application/json", body: fixtureText(state.overpass) });
+          const body = typeof state.overpass === "string" ? fixtureText(state.overpass) : JSON.stringify(state.overpass);
+          return route.fulfill({ status: 200, contentType: "application/json", body });
         }
         const raw = /^\/rownative\/courses\/[^/]+\/courses\/([\w-]+\.json)$/.exec(url.pathname);
         if (url.hostname === "raw.githubusercontent.com" && raw) {
@@ -53,7 +54,7 @@ const test = base.test.extend({
   ],
 });
 
-/** Answer Overpass with a recorded fixture for the rest of the test. */
+/** Answer Overpass for the rest of the test: a recorded fixture's file name, or an Overpass reply object. */
 function useOverpass(network, file) {
   network.overpass = file;
 }
@@ -63,7 +64,7 @@ async function signIn(page, organiser) {
   await page.goto(`/oauth/authorize${organiser ? "?mock_organizer=1" : ""}`);
 }
 
-/** Open the route builder with a mode chosen and a fixture for the water. */
+/** Open the route builder with a mode chosen and a fixture (file name or reply object) for the water. */
 async function openBuilder(page, network, file, mode) {
   useOverpass(network, file);
   await page.goto("/create.html");

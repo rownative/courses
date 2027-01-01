@@ -165,3 +165,83 @@ class ChallengeMockTests(unittest.TestCase):
 
         status, _, data = self.request("GET", "/api/challenges/mock-ch-1", signed_in=False)
         self.assertEqual(json.loads(data)["name"], "Charles River March Speed Order")
+
+
+def _multipart(fields):
+    """A multipart/form-data body: fields maps a name to text, or to (filename, bytes)."""
+    boundary = "----e2e-test-boundary"
+    parts = []
+    for name, value in fields.items():
+        if isinstance(value, tuple):
+            filename, data = value
+            head = f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{filename}"\r\nContent-Type: application/octet-stream\r\n\r\n'
+            parts.append(head.encode() + data + b"\r\n")
+        else:
+            parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
+    return b"".join(parts) + f"--{boundary}--\r\n".encode(), f"multipart/form-data; boundary={boundary}"
+
+
+def _zip(entries):
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, data in entries.items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+class UploadMockTests(unittest.TestCase):
+    """The dev server's mock of Submit (KML) and the Rowsandall ZIP import, as the Worker reads them."""
+
+    setUp = RouteBuilderMockTests.setUp
+    tearDown = RouteBuilderMockTests.tearDown
+
+    def post(self, path, fields):
+        import json
+
+        body, ctype = _multipart(fields)
+        client = http.client.HTTPConnection(*self.server.server_address, timeout=5)
+        client.request("POST", path, body=body, headers={"Content-Type": ctype, "Cookie": "rn_mock_signed_in=1"})
+        res = client.getresponse()
+        out = (res.status, json.loads(res.read() or b"{}"))
+        client.close()
+        return out
+
+    def test_submit_needs_a_kml_file_and_names_the_course(self):
+        status, data = self.post("/api/courses/submit", {"name": "Only a name"})
+        self.assertEqual(status, 400)
+        self.assertEqual(data["error"], "Missing file field")
+        status, data = self.post("/api/courses/submit", {"file": ("x.kml", b"not xml"), "name": "Bad"})
+        self.assertEqual(status, 400)
+        kml = b'<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>courses</name></Document></kml>'
+        status, data = self.post("/api/courses/submit", {"file": ("lake.kml", kml), "name": "My Lake"})
+        self.assertEqual(status, 200, data)
+        self.assertIn("/pull/", data["prUrl"])
+        self.assertIn("My Lake", data["message"])
+
+    def test_import_reads_the_manifest_like_the_worker(self):
+        from unittest import mock
+        import json
+
+        import serve_dev
+
+        manifest = {"version": 1, "owned": [{"id": "142"}, {"id": "90001", "name": "New Water"}, "90002"], "liked": [{"id": "1"}, "142"]}
+        zip_bytes = _zip({"manifest.json": json.dumps(manifest), "142.kml": "<kml/>", "courses/rowsandall_90001.kml": "<kml/>"})
+        with mock.patch.object(serve_dev, "_load_courses_index", return_value={"142": "Charles", "1": "One"}):
+            status, data = self.post("/api/courses/import-zip", {"file": ("export.zip", zip_bytes)})
+        self.assertEqual(status, 200, data)
+        # 142 is in the library; 90001 has its KML and gets a PR; 90002 has no KML and is skipped.
+        self.assertEqual(data["alreadyInLibrary"], 1)
+        self.assertEqual(data["prsOpened"], 1)
+        self.assertEqual(len(data["prUrls"]), 1)
+        self.assertEqual(data["likedRestored"], 2)
+
+    def test_import_refuses_what_the_worker_refuses(self):
+        status, data = self.post("/api/courses/import-zip", {"file": ("export.zip", b"not a zip")})
+        self.assertEqual((status, data["error"]), (400, "Invalid ZIP file"))
+        status, data = self.post("/api/courses/import-zip", {"file": ("export.zip", _zip({"142.kml": "<kml/>"}))})
+        self.assertEqual((status, data["error"]), (400, "Missing manifest.json"))
+        status, data = self.post("/api/courses/import-zip", {"other": "x"})
+        self.assertEqual((status, data["error"]), (400, "Missing file field"))

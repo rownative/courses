@@ -15,7 +15,27 @@ test("My courses lists a built course with its downloads, sharing and delete", a
   await page.goto("/my-routes.html");
   const row = page.locator(`tr[data-route-id="${id}"]`);
   await expect(row).toContainText(name);
-  for (const ext of ["json", "kml", "gpx"]) await expect(row.locator(`a[download="${id}.${ext}"]`)).toBeVisible();
+  // The three downloads hold this course.
+  for (const ext of ["json", "kml", "gpx"]) {
+    const link = row.locator(`a[download="${id}.${ext}"]`);
+    const [download] = await Promise.all([page.waitForEvent("download"), link.click()]);
+    expect(download.suggestedFilename()).toBe(`${id}.${ext}`);
+    const text = require("node:fs").readFileSync(await download.path(), "utf8");
+    if (ext === "json") {
+      const c = JSON.parse(text);
+      expect(c.name).toBe(name);
+      expect(c.polygons[0].name).toBe("Start");
+      expect(c.polygons[c.polygons.length - 1].name).toBe("Finish");
+    } else if (ext === "kml") {
+      expect(text).toContain("<kml");
+      expect(text).toContain(name);
+      expect(text).toMatch(/<name>Start<\/name>[\s\S]*<name>Finish<\/name>/);
+    } else {
+      expect(text).toContain("<gpx");
+      expect(text).toContain(name);
+      expect((text.match(/<trkpt /g) || []).length).toBeGreaterThan(10);
+    }
+  }
   await expect(row.locator("a", { hasText: "Map" })).toHaveAttribute("href", new RegExp(`index\\.html#course-${id}`));
 
   // Sharing: Only me -> Anyone with the link shows the link.
